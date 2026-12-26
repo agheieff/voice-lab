@@ -21,14 +21,15 @@ You need [uv](https://docs.astral.sh/uv/), which brings Python along.
 ```sh
 git clone https://github.com/agheieff/voice-lab
 cd voice-lab
-uv sync --extra cpu            # or, for a graphics card on Linux: uv sync (NVIDIA), uv sync --extra rocm (AMD)
+uv sync --extra cpu            # with a graphics card: see below
 source .venv/bin/activate
 python -m vox.fetch            # models, vocoder and dictionaries, 0.5 GB
 python -m vox.render songs/apres-un-reve.musicxml out.wav --lang fr --singer FR-Tenor-1 --transpose -10
 ```
 
-With a graphics card add `--device cuda`, for AMD too: this song, 2¾ minutes long, then takes 1½ minutes on a Radeon
-RX 9060 XT. A processor with twelve fast cores needs about eight times the length of the music, and with
+With a graphics card on Linux, install with `uv sync` (NVIDIA, 3 GB) or `uv sync --extra rocm` (AMD, 6 GB) instead, and
+add `--device cuda` to the last command, for AMD too. This song, 2¾ minutes long, then takes about 1¼ minutes on a
+Radeon RX 9060 XT. A processor with twelve fast cores needs about eight times the length of the music, and with
 `--steps 8 --takes 2` about its length. By the measurements 8 steps are as good as 48; fewer takes leave more slips.
 
 Made and tested on Linux, on that card and on a processor. NVIDIA cards, macOS and Windows should work but have not

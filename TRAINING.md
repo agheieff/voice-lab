@@ -4,6 +4,9 @@ Done in one day on a desktop computer: Radeon RX 9060 XT, Ryzen 9 7900X, 64 GB o
 there. The voice needs 4.4 GB on the card at batch 24. Packing the Chinese recordings needs about 8 GB of memory, the
 whole about 80 GB of disk.
 
+On AMD cards set `TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1`, or PyTorch does without its fast attention;
+`MIOPEN_LOG_LEVEL=1` silences a flood of harmless messages. Singing works without either.
+
 ## The recordings
 
 | Set | From | Clips | Hours | Singers |
