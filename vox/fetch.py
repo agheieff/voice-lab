@@ -109,14 +109,19 @@ def get(f: File) -> None:
         return
     out.parent.mkdir(parents=True, exist_ok=True)
     part, digest, got, said = out.with_name(out.name + ".part"), hashlib.sha256(), 0, 0.0
-    with _open(f.url) as r, open(part, "wb") as w:
-        size = int(r.headers.get("Content-Length") or 0)
-        while b := r.read(1 << 20):
-            w.write(b), digest.update(b)
-            got += len(b)
-            if time.time() - said > 1:
-                said = time.time()
-                print(f"\r{f.to}: {got / 1e6:.0f} of {size / 1e6:.0f} MB", end="", flush=True)
+    try:
+        with _open(f.url) as r, open(part, "wb") as w:
+            size = int(r.headers.get("Content-Length") or 0)
+            while b := r.read(1 << 20):
+                w.write(b), digest.update(b)
+                got += len(b)
+                if time.time() - said > 1:
+                    said = time.time()
+                    print(f"\r{f.to}: {got / 1e6:.0f} of {size / 1e6:.0f} MB", end="", flush=True)
+    except OSError as e:
+        raise SystemExit(f"\r{f.to}: {e}. From {f.url}") from None
+    if got < size:
+        raise SystemExit(f"\r{f.to}: broke off after {got / 1e6:.0f} of {size / 1e6:.0f} MB; run it again")
     if digest.hexdigest() != f.sha:
         part.unlink()
         raise SystemExit(f"\r{f.to}: not the file it was (SHA-256 {digest.hexdigest()}); thrown away. From {f.url}")
