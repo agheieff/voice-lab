@@ -1,0 +1,22 @@
+{
+ "DE-Soprano-1": [56, 73],
+ "DE-Tenor-1": [48, 67],
+ "EN-Alto-1": [56, 73],
+ "EN-Alto-2": [54, 72],
+ "EN-Tenor-1": [51, 70],
+ "ES-Bass-1": [44, 70],
+ "ES-Soprano-1": [53, 71],
+ "FR-Soprano-1": [55, 71],
+ "FR-Tenor-1": [50, 70],
+ "IT-Bass-1": [45, 71],
+ "IT-Bass-2": [44, 67],
+ "IT-Soprano-1": [57, 74],
+ "JA-Soprano-1": [54, 72],
+ "JA-Tenor-1": [49, 72],
+ "KO-Soprano-1": [56, 75],
+ "KO-Soprano-2": [54, 73],
+ "KO-Tenor-1": [50, 71],
+ "RU-Alto-1": [55, 72],
+ "ZH-Alto-1": [52, 71],
+ "ZH-Tenor-1": [48, 68]
+}

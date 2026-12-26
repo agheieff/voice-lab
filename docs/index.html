@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice lab: synthetic singing</title>
+<meta name="description" content="Singing made by a computer from a score and its words. Code and trained models are on GitHub.">
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; --ink: #1d1b18; --soft: #67615a; --paper: #fbfaf7; --line: #dcd7cd; --mark: #8a3a10; }
+@media (prefers-color-scheme: dark) {
+  :root { --ink: #ebe6dc; --soft: #a69f93; --paper: #171513; --line: #37332d; --mark: #e3a26f; }
+}
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 40rem; padding: 2.5rem 1.25rem 3rem; background: var(--paper); color: var(--ink);
+  font: 1.0625rem/1.5 Georgia, "Times New Roman", serif; }
+h1 { margin: 0 0 .4rem; font-size: 2rem; font-weight: normal; line-height: 1.2; }
+p { margin: 0; }
+section { margin-top: 2.25rem; }
+h2 { margin: 0; font-size: 1.25rem; font-weight: normal; line-height: 1.3; }
+section p { color: var(--soft); }
+audio { display: block; width: 100%; height: 54px; margin-top: .7rem; }
+audio::-webkit-media-controls-enclosure { border-radius: 0; }
+ol { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: 0 1.5rem; margin: .7rem 0 0;
+  padding: 0; list-style: none; }
+button { display: flex; gap: .8rem; width: 100%; padding: .45rem 0; border: 0; border-bottom: 1px solid var(--line);
+  border-radius: 0; background: none; color: inherit; font: inherit; line-height: 1.35; text-align: left; cursor: pointer; }
+button span { flex: none; width: 2.4rem; color: var(--mark); font-variant-numeric: tabular-nums; }
+button:hover, a:hover { color: var(--mark); }
+button[aria-current] { color: var(--mark); }
+a { color: inherit; text-underline-offset: .18em; }
+footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--line); color: var(--soft); font-size: .9375rem; }
+</style>
+</head>
+<body>
+<h1>Voice lab</h1>
+<p>Every voice here is synthetic. <a href="https://github.com/agheieff/voice-lab">Code and models on GitHub</a></p>
+
+<main>
+<section>
+<h2>Fauré, <i lang="fr">Après un rêve</i></h2>
+<p>Tenor and piano</p>
+<audio controls preload="metadata" src="audio/apres-un-reve.mp3" aria-label="Après un rêve"></audio>
+</section>
+
+<section>
+<h2>Monteverdi, <i lang="it">Cruda Amarilli</i></h2>
+<p>Five voices</p>
+<audio controls preload="metadata" src="audio/cruda-amarilli.mp3" aria-label="Cruda Amarilli"></audio>
+</section>
+
+<section>
+<h2>Handel, <i lang="it">Cara sposa</i></h2>
+<p>Soprano and strings; the voice enters after 35 seconds</p>
+<audio controls preload="metadata" src="audio/cara-sposa.mp3" aria-label="Cara sposa"></audio>
+</section>
+
+<section>
+<h2 lang="fr">Frère Jacques</h2>
+<p>A round in French, Italian, German, Russian, Spanish, English and Chinese</p>
+<audio controls preload="metadata" src="audio/frere-jacques.mp3" aria-label="Frère Jacques"></audio>
+</section>
+
+<section>
+<h2>One phrase, ten voices</h2>
+<audio id="ten" controls preload="metadata" src="audio/ten-voices.mp3" aria-label="One phrase, ten voices"></audio>
+<ol>
+<li><button data-at="0"><span>0:00</span>Bass</button></li>
+<li><button data-at="11.2"><span>0:11</span>Tenor</button></li>
+<li><button data-at="22.4"><span>0:22</span>Soprano</button></li>
+<li><button data-at="33.6"><span>0:34</span>Half tenor, half bass</button></li>
+<li><button data-at="44.8"><span>0:45</span>Bass, no vibrato</button></li>
+<li><button data-at="56"><span>0:56</span>Bass, wide vibrato</button></li>
+<li><button data-at="67.2"><span>1:07</span>Bass, larger body</button></li>
+<li><button data-at="78.4"><span>1:18</span>Bass, smaller body</button></li>
+<li><button data-at="89.6"><span>1:30</span>Bass, breathy</button></li>
+<li><button data-at="100.8"><span>1:41</span>Pop singer</button></li>
+</ol>
+</section>
+
+<section>
+<h2 lang="la">Dona nobis pacem</h2>
+<p>Bass, alone</p>
+<audio controls preload="metadata" src="audio/dona-nobis.mp3" aria-label="Dona nobis pacem"></audio>
+</section>
+</main>
+
+<footer>
+<p>Sound: CC BY-NC-SA 4.0. <a href="https://github.com/agheieff/voice-lab/blob/main/MODELS.md">Sources and terms</a></p>
+</footer>
+
+<script>
+const players = [...document.querySelectorAll("audio")];
+players.forEach(a => a.addEventListener("play", () => players.forEach(b => b === a || b.pause())));
+
+const ten = document.getElementById("ten"), marks = [...document.querySelectorAll("button[data-at]")];
+marks.forEach(m => m.addEventListener("click", () => { ten.currentTime = +m.dataset.at; ten.play(); }));
+ten.addEventListener("timeupdate", () => {
+  const now = marks.findLast(m => +m.dataset.at <= ten.currentTime + .05);
+  marks.forEach(m => m.toggleAttribute("aria-current", m === now && ten.currentTime > 0));
+});
+</script>
+</body>
+</html>

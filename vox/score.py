@@ -1,0 +1,215 @@
+"""What is to be sung: syllables on notes, in seconds, whatever the source."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from . import phones, words
+
+
+@dataclass
+class Syllable:
+    ph: list[str]
+    word: int
+    notes: list[tuple[float, int]]  # start in seconds, MIDI pitch; more than one is a melisma
+    end: float
+    level: float = 0.0  # dB asked for by the dynamics
+    breath: bool = False  # take a breath after it, even if there is no rest
+
+
+@dataclass
+class Song:
+    syllables: list[Syllable]
+    lang: str
+    length: float
+    words: list[str] = field(default_factory=list)
+
+
+class Clock:
+    """Quarter notes to seconds. tempi: (quarter, bpm); ramp: a tempo runs to the next one."""
+
+    def __init__(self, tempi: list[tuple[float, float]], lead: float = 0.0, ramp: bool = False) -> None:
+        q = [t[0] for t in tempi]
+        grid = np.arange(0, 4000, 1 / 16)
+        bpm = np.interp(grid, q, [t[1] for t in tempi]) if ramp else \
+            np.array([t[1] for t in tempi])[np.searchsorted(q, grid, "right") - 1]
+        self.grid, self.sec = grid, lead + np.concatenate([[0], np.cumsum(60 / bpm / 16)[:-1]])
+
+    def __call__(self, q: float) -> float:
+        return float(np.interp(q, self.grid, self.sec))
+
+
+LEVELS = dict(ppp=-14, pp=-11, p=-7.5, mp=-4, mf=-1.5, f=1.5, ff=4, fff=6)
+
+
+def build(notes: list[dict], lang: str, clock: Clock, transpose: int = 0, hard_c: bool = False,
+          sounds: dict[str, list[str]] | None = None) -> Song:
+    """notes: q, dur, midi and, where a syllable begins, lyric; join=True ties it to the next.
+
+    A note without a lyric continues the syllable. ph gives sounds outright; sounds maps whole
+    words to theirs. Two notes on one pitch with tie=True are one. level is in dB on the scale of
+    LEVELS and takes the place of dyn.
+    """
+    notes = [n for n in notes if not n.get("rest")]
+    groups: list[list[dict]] = []
+    for n in notes:  # syllable: the notes sung on it
+        if n.get("lyric") or n.get("ph") or not groups:
+            groups.append([n])
+        else:
+            groups[-1].append(n)
+    out: list[Syllable] = []
+    text, i = [], 0
+    while i < len(groups):
+        j = i
+        while groups[j][0].get("join"):
+            j += 1
+        part = groups[i:j + 1]
+        spelled = "".join(g[0].get("lyric") or "" for g in part)
+        key = words._clean(spelled)
+        if all(g[0].get("ph") for g in part):
+            deal = [list(g[0]["ph"]) for g in part]
+        else:
+            ph = (sounds or {}).get(key) or words.text(
+                [g[0].get("lyric") or "" for g in part], lang, **({"hard_c": True} if hard_c and lang == "la" else {}))
+            deal = words.share(list(ph), len(part))
+            before = groups[i - 1][-1] if i else {}
+            if i and part[0][0]["q"] - before["q"] - before["dur"] < .02 and not before.get("breath") \
+                    and not re.search(r"[,.;:!?…]\W*$", text[-1]):
+                deal[0] = [*words.link(text[-1], spelled, lang), *deal[0]]
+                if lang == "fr" and deal[0][0] in phones.SYLLABIC and out[-1].ph[-1] not in phones.SYLLABIC:
+                    deal[0].insert(0, out[-1].ph.pop())  # pur et: pu-ret
+        for g, ph in zip(part, deal):
+            line: list[tuple[float, int]] = []
+            for n in g:
+                m = int(n["midi"]) + transpose
+                if not (n.get("tie") and line and line[-1][1] == m):
+                    line.append((clock(n["q"]), m))
+            last = g[-1]
+            level = g[0]["level"] if "level" in g[0] else LEVELS[g[0].get("dyn", "mf")]
+            out.append(Syllable(ph, len(text), line, clock(last["q"] + last["dur"]),
+                                level - LEVELS["mf"], bool(last.get("breath"))))
+        text.append(spelled)
+        i = j + 1
+    return Song(out, lang, out[-1].end, text)
+
+
+# words that lean on the next one: nobody breathes after them
+LEAN = {words._clean(w) for w in """
+    qui veut du bon à la un des pour son tout je n’ai cha tous le les l de d que qu tu il ne se me te
+    ce mon ton sa ma ta ses mes tes au aux en dans sur par et ou où sans plus si une nos vos leur leurs
+    comme vers avec entre sous chez très ô quand
+    il lo i gli una uno del della dei degli delle di da dal nel nella al alla con per tra fra che chi non
+    mi ti si ci vi mio mia tuo tua suo sua e o a in et ad ab ex cum pro non ne nec sed ut sub de
+    der die das den dem des ein eine einen einem einer im am zu zum zur mit von vom auf und oder ich du er
+    sie es wir ihr mein meine dein deine sein seine so wie nicht kein keine an bei nach aus für
+    the a an of to and or in on at my your his her our their is are was be i you he she we they with from by
+    el los las un del al mi tu su y que con por para se no lo""".split()}
+
+
+def breathe(notes: list[dict], clock: Clock, ease: float = 10.0, inside: bool = False, word: float = 1.8) -> None:
+    """Choose the breaths that keep every stretch near `ease` seconds and cost the text least.
+
+    Cheapest after a stop, then after a word (at the price `word`); inside a melisma, if allowed, only
+    after a long note, and the vowel then starts again. Breaths already marked and rests stay as they are.
+    """
+    groups: list[list[dict]] = []
+    for n in notes:
+        groups.append([n]) if n.get("lyric") or not groups else groups[-1].append(n)
+    spot: list[tuple[float, float, float, dict | None, dict | None]] = []  # end, next start, price, notes
+    said = ""
+    for g, h in zip(groups, groups[1:] + [None]):
+        said += g[0].get("lyric") or ""
+        for x, y in zip(g, g[1:]):
+            t, e = clock(x["q"]), clock(x["q"] + x["dur"])
+            if inside and e - t > 0.8:
+                spot.append((e, e, 3.0 - min(1.0, 0.4 * (e - t)), x, y))
+        e = clock(g[-1]["q"] + g[-1]["dur"])
+        leans = words._clean(re.split(r"[\s~‿]+", said.strip())[-1]) in LEAN
+        if h is None:
+            spot.append((e, e, 0.0, None, None))
+        elif clock(h[0]["q"]) - e > 0.15 or g[-1].get("breath"):
+            spot.append((e, clock(h[0]["q"]), 0.0, None, None))  # breathing is free
+        elif not g[0].get("join") and not leans and e - clock(g[-1]["q"]) > 0.4:
+            spot.append((e, e, 0.35 if any(n.get("stop") for n in g) else word, g[-1], None))
+        said = said if g[0].get("join") else ""
+    best, came = [0.0], [-1]
+    begin = [clock(notes[0]["q"])] + [x[1] for x in spot]
+    for j, x in enumerate(spot):
+        must = max([-1] + [k for k in range(j) if spot[k][3] is None])  # a rest is never sung over
+        price = [(best[i] + x[2] + ((x[0] - begin[i]) / ease) ** 4, i) for i in range(must + 1, j + 1)]
+        v, i = min(price)
+        best.append(v), came.append(i)
+    k = len(spot)
+    while k > 0:
+        x = spot[k - 1]
+        if x[3] is not None:
+            x[3]["breath"] = True
+            if x[4] is not None:
+                x[4]["again"] = True
+        k = came[k]
+
+
+def dental(ph: list[str], lang: str) -> list[str]:
+    """The labels call Italian, Latin and French t and d dental."""
+    swap = {"t": "t̪", "d": "d̪", "g": "ɡ"} if lang in ("it", "la", "fr") else {"g": "ɡ"}
+    return [swap.get(p, p) for p in map(phones._nfc, ph)]
+
+
+def musicxml(path: str | Path, part: str, verse: str = "1") -> tuple[list[dict], dict]:
+    """One sung line of a MusicXML score: notes as in build(), and tempi, dynamics and bar starts.
+
+    Repeats are not unrolled. Grace notes are left out.
+    """
+    import xml.etree.ElementTree as ET
+
+    root = ET.parse(path).getroot()
+    pid = next(p.get("id") for p in root.iter("score-part") if p.findtext("part-name") == part)
+    step = dict(C=0, D=2, E=4, F=5, G=7, A=9, B=11)
+    notes: list[dict] = []
+    info: dict = dict(tempi=[], dynamics=[], bars=[], repeats=[])
+    for p in root.findall("part"):
+        div, bar = 1, 0.0
+        for m in p.findall("measure"):
+            q, high = bar, bar
+            if p.get("id") == pid:
+                info["bars"].append(bar)
+            for e in m:
+                if e.tag == "attributes" and e.find("divisions") is not None:
+                    div = int(e.findtext("divisions"))
+                elif e.tag in ("backup", "forward"):
+                    q += (1 if e.tag == "forward" else -1) * int(e.findtext("duration")) / div
+                elif e.tag == "barline" and e.find("repeat") is not None:
+                    info["repeats"].append((q, e.find("repeat").get("direction")))
+                elif e.tag in ("direction", "sound"):
+                    for s in ([e] if e.tag == "sound" else e.iter("sound")):
+                        if s.get("tempo"):
+                            info["tempi"].append((q, float(s.get("tempo"))))
+                    if p.get("id") == pid and (d := e.find("direction-type/dynamics")) is not None:
+                        info["dynamics"].append((q, d[0].tag))
+                elif e.tag == "note":
+                    d = int(e.findtext("duration") or 0) / div
+                    if p.get("id") == pid and e.find("grace") is None and e.findtext("voice", "1") == "1" \
+                            and e.find("chord") is None and e.find("pitch") is not None:
+                        x = e.find("pitch")
+                        midi = 12 * (int(x.findtext("octave")) + 1) + step[x.findtext("step")] + \
+                            int(float(x.findtext("alter") or 0))
+                        n = dict(q=q, dur=d, midi=midi)
+                        if any(t.get("type") == "stop" for t in e.findall("tie")):
+                            n["tie"] = True
+                        for ly in e.findall("lyric"):
+                            if ly.get("number", "1") == verse and ly.findtext("text"):
+                                n["lyric"] = "~".join(  # some editions print a dash in front of a syllable
+                                    t.text.strip().lstrip("–—- \u00a0") for t in ly.findall("text") if t.text)
+                                n["join"] = ly.findtext("syllabic") in ("begin", "middle")
+                        notes.append(n)
+                    if e.find("chord") is None:
+                        q += d
+                high = max(high, q)
+            bar = high
+    info["tempi"] = sorted(set(info["tempi"]))
+    info["end"] = bar
+    return notes, info

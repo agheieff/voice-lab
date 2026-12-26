@@ -1,0 +1,27 @@
+# everything stays out unless it is named here
+*
+!*/
+!/.gitignore
+!/README.md
+!/TRAINING.md
+!/MODELS.md
+!/AGENTS.md
+!/CLAUDE.md
+!/LICENSE
+!/licenses/*.txt
+!/pyproject.toml
+!/uv.lock
+!/vox/*.py
+!/vox/ranges.json
+!/songs/*.py
+!/songs/*.json
+!/songs/*.ly
+!/songs/*.musicxml
+!/tests/*.py
+!/docs/index.html
+!/docs/.nojekyll
+!/docs/audio/*.mp3
+# models, downloads and recordings; pieces and notes of one's own
+/data
+/local/
+/.venv/

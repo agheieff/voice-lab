@@ -1,0 +1,56 @@
+[project]
+name = "voice-lab"
+version = "1.0"
+description = "A singing voice learnt from recorded singers: a score with words in, singing out"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE", "licenses/*"]
+dependencies = [
+    "matplotlib>=3.10",
+    "numpy>=2.0",
+    "scipy>=1.14",
+    "soundfile>=0.13",
+    "soxr>=0.5",
+    "torch>=2.6",
+    "torchaudio",
+]
+
+[project.optional-dependencies]
+cpu = ["torch>=2.6", "torchaudio"]  # Linux without a graphics card: a much smaller download
+rocm = ["torch>=2.6", "torchaudio", "triton-rocm"]  # Linux with an AMD card
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.12"]
+
+[tool.uv]
+package = false
+conflicts = [[{ extra = "cpu" }, { extra = "rocm" }]]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-rocm"
+url = "https://download.pytorch.org/whl/rocm7.2"
+explicit = true
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", extra = "cpu" },
+    { index = "pytorch-rocm", extra = "rocm" },
+]
+torchaudio = [
+    { index = "pytorch-cpu", extra = "cpu" },
+    { index = "pytorch-rocm", extra = "rocm" },
+]
+triton-rocm = { index = "pytorch-rocm" }
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
