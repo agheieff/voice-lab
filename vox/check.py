@@ -5,7 +5,7 @@ sound itself. Compared with the recording: spectral distance on the parts one ca
 well the aligner still recognises every sound. The recording passed through the vocoder alone
 shows what the last step costs by itself.
 
-    python -m vox.check VOICE [--n 12] [--push 1.6] [--out DIR]
+    python -m vox.check VOICE [--n 12] [--push 2.2] [--out DIR]
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ def main() -> None:
     a = argparse.ArgumentParser()
     a.add_argument("voice")
     a.add_argument("--n", type=int, default=12)
-    a.add_argument("--push", type=float, default=1.6)
+    a.add_argument("--push", type=float, default=2.2)
     a.add_argument("--steps", type=int, default=16)
     a.add_argument("--device", default="cpu")
     a.add_argument("--out", default=str(DATA / "check"))

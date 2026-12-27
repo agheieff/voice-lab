@@ -38,13 +38,13 @@ be proven.
 | Are the words there? | `python -m vox.diction out/stems/*.wav` | clear sounds: `dona` 100 %, `cara` 90 %, `apres` 81 %, `cruda` 95–98 % |
 | Does it move like a singer? | `python -m vox.measure out/stems/dona-solo.wav` | wander 0.47, rate 5.4, extent 0.67, swell 0.84, shimmer 2.8 |
 | Is each consonant as in recordings? | `python -m vox.consonants out/stems/cara-*.wav --sets it` | |
-| How good is the voice alone? | `python -m vox.check voice1 --n 20 --steps 16 --device cuda` | vowels .59, voiced .46, voiceless .50 |
+| How good is the voice alone? | `python -m vox.check voice1 --n 20 --steps 16 --device cuda` | vowels .61, voiced .48, voiceless .52 |
 | And the performer? | `python -m vox.check_perform perf1` | |
 | Which settings are best? | `python -m vox.tune voice1 --push 1.6 2.2 3 --steps 8 16` | push 2.2; more than 8 steps measure no better |
 | What does it look like? | `python -m vox.look out.png out/stems/dona-solo.wav` | |
 
 The stems of the published version were sung with `--steps 16 --takes 16 --tries 3 --device cuda`. `consonants`,
-`check`, `check_perform` and `tune` need the packed recordings.
+`check`, `check_perform` and `tune` need the packed recordings, `tune` also `python -m vox.fetch judge` (1.3 GB).
 
 These find faults. None of them tells whether it sounds human, so in the end somebody has to listen. Say which version
 was heard, and by whom.

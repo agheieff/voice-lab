@@ -15,8 +15,8 @@ them and compares their checksums. All were trained from nothing, on 26 December
 | `voice1.train.pt` | the state from which the training of `voice1` can go on; not needed to sing | | |
 
 A model file holds the weights, the names of the singers as the data sets give them (such as `IT-Bass-1`), and the
-list of the clips kept out of the training. The singers with names beginning with `VS` sang mostly exercises for
-VocalSet and have no manner of singing in `perf1`.
+list of the clips kept out of the training. `VS-f1` to `VS-f9` and `VS-m1` to `VS-m11` sang mostly exercises for
+VocalSet and have no manner of singing in `perf1`; `--manner` borrows another singer's.
 
 [README.md](README.md) says how good they are and where they fail.
 
@@ -34,7 +34,7 @@ VocalSet and have no manner of singing in `perf1`.
 | [SingMOS-Pro](https://github.com/South-Twilight/SingMOS), Yuxun Tang and others, 2025 | `vox.judge`; not needed to sing | MIT |
 | [*Après un rêve*](https://musescore.com/user/27638568/scores/6810863), OpenScore Lieder Corpus, transcribed by ashmoggs | `songs/apres-un-reve.musicxml` | CC0 |
 | [*Cara sposa*](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=1308), typeset by Björn Sothmann for Mutopia | `songs/cara-sposa.ly`, unchanged | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) |
-| *Cruda Amarilli* (1605), `madrigal.5.1` of the [music21](https://github.com/cuthbertLab/music21) corpus, after the edition Ut Orpheus ODH 19A | only the pitches and lengths, in `songs/cruda-amarilli.notes.json` | the file states none |
+| *Cruda Amarilli* (1605), `madrigal.5.1` of the [music21](https://github.com/cuthbertLab/music21) corpus, after the edition Ut Orpheus ODH 19A | only the pitches and lengths, in `songs/cruda-amarilli.notes.json` | the file states none; the corpus warns of possible limits on commercial use |
 
 Recordings, vocoder, dictionaries and weights by others are not in this repository; `vox.fetch` gets them from their
 publishers. Piano and strings on the [listening page](https://agheieff.github.io/voice-lab/) were played by MuseSounds
@@ -43,11 +43,13 @@ others.
 
 ## Terms
 
-- **Code: MIT**, see [LICENSE](LICENSE).
+- **Code: MIT**, see [LICENSE](LICENSE). `vox/rmvpe.py` follows code under the Apache 2.0 licence, `vox/vocoder.py`
+  code under the MIT licence of its own authors; both texts are in [licenses](licenses).
 - **Models and sound samples: [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).** Name this
   repository, GTSinger, VocalSet and OpenVPI; no commercial use; pass on what you make from them under the same terms.
   For a commercial version, train on other recordings and use another vocoder.
-- **Scores:** as in the table.
+- **Scores:** as in the table, for the files. The music and the words themselves are in the public domain, and the
+  singing uses nothing else of them.
 
 ## Whose voices these are
 

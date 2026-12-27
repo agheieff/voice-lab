@@ -9,7 +9,8 @@
     python -m vox.fetch gtsinger [Italian ...]   recordings of 20 singers in nine languages, or some of them (42 GB)
 
 Everything comes from its publisher under the publisher's terms, see MODELS.md. Files are compared with the
-SHA-256 they had in December 2026; what is there already is not fetched again.
+SHA-256 they had in December 2026; of GTSinger that is the lists of recordings, not each recording, and those
+are asked for in the version of February 2025. What is there already is not fetched again.
 """
 
 from __future__ import annotations

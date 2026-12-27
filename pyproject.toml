@@ -4,7 +4,7 @@ version = "1.0"
 description = "A singing voice learnt from recorded singers: a score with words in, singing out"
 readme = "README.md"
 requires-python = ">=3.12"
-license = "MIT"
+license = "MIT AND Apache-2.0"  # Apache: vox/rmvpe.py; the models have terms of their own
 license-files = ["LICENSE", "licenses/*"]
 dependencies = [
     "matplotlib>=3.10",

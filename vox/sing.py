@@ -56,13 +56,22 @@ def _longest(p: str) -> float:
     return 0.16 if "stop" in has else 0.26 if has & {"fricative", "affricate"} else 0.24 if "nasal" in has else 0.21
 
 
+def _core(ph: list[str]) -> int:
+    """Which sound holds the note: the vowel, or the first hum where there is none, as in Japanese ɴ."""
+    for kind in (VOWEL, HUM):
+        for k, p in enumerate(ph):
+            if phones.ID[p] in kind:
+                return k
+    raise ValueError(f"no sound to hold a note on in {' '.join(ph)!r}")
+
+
 def plan(song: Song, model: timing.Timing, singers: list[str], st: Style, lead: float = 0.0,
          tail: float = 1.0) -> dict:
     """A labelled clip in the format of the training data, except that nobody has sung it yet."""
     rng = np.random.default_rng(st.seed + 1)
     s = song.syllables
     n = len(s)
-    core = [next(k for k, p in enumerate(x.ph) if p in phones.SYLLABIC) for x in s]
+    core = [_core(x.ph) for x in s]
     drift = np.zeros(n)  # singers are a little early or late, and stay so for a while
     for i in range(1, n):
         drift[i] = 0.6 * drift[i - 1] + rng.normal(0, 0.011)
@@ -417,7 +426,7 @@ def best(ph: np.ndarray, first: np.ndarray, takes: tuple[np.ndarray, np.ndarray,
 
 
 class Singer:
-    """The three models and the vocoder together. On a fast processor a song takes about eight times its length."""
+    """The three models and the vocoder together. On a fast processor a song takes about four times its length."""
 
     def __init__(self, voice_name: str, perform_name: str, timing_name: str, device: str = "cpu") -> None:
         self.dev = device

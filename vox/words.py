@@ -219,6 +219,8 @@ def transcribe(word: str, lang: str, syllables: int | None = None, **style) -> l
         return latin(word, **style)
     if lang == "it":
         return italian(word)
+    if lang not in DICTS:
+        raise KeyError(f"{word!r}: {lang} cannot be read from its spelling; write the sounds in brackets, [k a]")
     return lookup(word, lang, syllables)
 
 

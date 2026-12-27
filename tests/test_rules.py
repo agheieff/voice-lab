@@ -1,6 +1,6 @@
 """What can be checked without a graphics card: words, scores, the plan, the corrections, the room.
 
-    uv run pytest -q tests
+    pytest -q tests
 
 What needs the dictionaries or the trained models is skipped until python -m vox.fetch has got them.
 """
@@ -8,6 +8,7 @@ What needs the dictionaries or the trained models is skipped until python -m vox
 from __future__ import annotations
 
 import sys
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -90,6 +91,62 @@ def test_melisma_and_tie() -> None:
     assert len(s.syllables) == 1
     assert s.syllables[0].notes == [(0.0, 60), (2.0, 62)]
     assert s.length == pytest.approx(4)
+
+
+def one_line(notes: str) -> str:
+    return f"""<score-partwise>
+        <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+        <part id="P1"><measure><attributes><divisions>1</divisions></attributes>{notes}</measure></part>
+        </score-partwise>"""
+
+
+def sung(text: str, more: str = "") -> str:
+    return f"""<note><pitch><step>A</step><octave>3</octave></pitch><duration>2</duration>{more}
+        <lyric><syllabic>single</syllabic><text>{text}</text></lyric></note>"""
+
+
+def test_a_breath_mark_is_a_breath(tmp_path: Path) -> None:
+    mark = "<notations><articulations><breath-mark/></articulations></notations>"
+    for more, breath in (("", False), (mark, True)):
+        (tmp_path / "x.musicxml").write_text(one_line(sung("[k a]", more) + sung("[t a]")), "utf-8")
+        s, _ = render.song(tmp_path / "x.musicxml", "ja")
+        assert [y.breath for y in s.syllables] == [breath, False]
+        assert s.syllables[1].ph == ["t̪", "a"]  # as the Japanese labels have it
+
+
+def test_a_compressed_score_is_read(tmp_path: Path) -> None:
+    with zipfile.ZipFile(tmp_path / "x.mxl", "w") as z:
+        z.writestr("META-INF/container.xml", """<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+            <rootfiles><rootfile full-path="in/x.xml"/></rootfiles></container>""")
+        z.writestr("in/x.xml", one_line(sung("a")))
+    s, _ = render.song(tmp_path / "x.mxl", "la", "Voice")
+    assert [y.ph for y in s.syllables] == [["a"]]
+
+
+@pytest.mark.parametrize("lyrics, part, says", [
+    ("a", "Tenor", "there are: Voice"), ("", None, "no words"), ("", "Voice", "no words"), ("さ", None, "in brackets"),
+    ("[k å]", None, "no sound")])
+def test_mistakes_are_explained(tmp_path: Path, lyrics: str, part: str | None, says: str) -> None:
+    (tmp_path / "x.musicxml").write_text(one_line(sung(lyrics)), "utf-8")
+    with pytest.raises((KeyError, ValueError), match=says):
+        render.song(tmp_path / "x.musicxml", "la" if lyrics in ("a", "") else "ja", part)
+
+
+def test_the_first_note_needs_a_syllable() -> None:
+    with pytest.raises(ValueError, match="first note"):
+        score.build([dict(q=0, dur=1, midi=60), dict(q=1, dur=1, midi=60, lyric="a")], "la", score.Clock([(0, 60)]))
+
+
+def test_sounds_are_given_for_whole_words() -> None:
+    n = [dict(q=0, dur=1, midi=60, lyric="pa", join=True), dict(q=1, dur=1, midi=60, lyric="[k e m]", ph=list("kem"))]
+    with pytest.raises(ValueError, match="every syllable"):
+        score.build(n, "la", score.Clock([(0, 60)]))
+
+
+def test_a_syllable_without_a_vowel_is_hummed() -> None:
+    assert [sing._core(x.split()) for x in ("s t a r", "ɴ", "h m", "k n̩")] == [2, 0, 1, 1]
+    with pytest.raises(ValueError):
+        sing._core(["s"])
 
 
 def test_lilypond() -> None:

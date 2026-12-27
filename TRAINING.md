@@ -75,7 +75,8 @@ clips = [dict(id="mine/0001", wav="…/0001.wav", singer="ME-Alto-1", song="a na
               word=[-1, 0, 0, 0, 0], pitch=[0, 60, 60, 62, 62],                   # number of the word; MIDI, 0 in rests
               kind=[1, 2, 2, 2, 2], notedur=[0] * 5,                              # 1 rest, 2 sung
               tech=[0, 16, 16, 16, 16], guess=[0] * 5)]                           # bits of pack.TECH; 1: do not trust
-pack.pack(clips, SETS / "mine")
+if __name__ == "__main__":  # pack starts processes of its own
+    pack.pack(clips, SETS / "mine")
 ```
 
 - One voice, dry, cut in the rests into clips of a few to fifteen seconds. The last sound lasts to the end of its clip.

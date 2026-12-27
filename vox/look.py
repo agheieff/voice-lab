@@ -1,4 +1,4 @@
-"""Pictures of sung sound: spectrogram with the labelled sounds, and the pitch against the notes.
+"""Pictures of sung sound: spectrogram and pitch, and what was meant if the plan (A.npz) lies beside A.wav.
 
     python -m vox.look OUT.png A.wav [B.wav ...] [--from 0 --to 8 --top 8000]
 """
@@ -16,6 +16,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import soxr  # noqa: E402
 
+from . import phones  # noqa: E402
 from .audio import FPS, SR, load  # noqa: E402
 
 
@@ -79,6 +80,17 @@ def picture(path: str | Path, rows: list[dict], a: float = 0.0, b: float | None 
     plt.close(fig)
 
 
+def plan(wav: Path) -> dict | None:
+    """Sounds and notes from the plan that songs.show keeps beside a stem."""
+    if not wav.with_suffix(".npz").exists():
+        return None
+    z = np.load(wav.with_suffix(".npz"))
+    ph, note = z["ph"].astype(int), z["note"].astype(int)
+    new = np.r_[True, ph[1:] != ph[:-1]]
+    at = np.flatnonzero(new | np.r_[True, note[1:] != note[:-1]])
+    return dict(ph=[phones.SYMBOLS[ph[i]] if new[i] else "" for i in at], t0=at / FPS, pitch=note[at])
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("out")
@@ -90,4 +102,5 @@ if __name__ == "__main__":
     p.add_argument("--no-pitch", action="store_true")
     o = p.parse_args()
     torch.set_num_threads(8)
-    picture(o.out, [dict(x=load(w), title=Path(w).name) for w in o.wav], o.a, o.b, o.top, o.window, not o.no_pitch)
+    rows = [dict(x=load(w), title=Path(w).name, rec=plan(Path(w))) for w in o.wav]
+    picture(o.out, rows, o.a, o.b, o.top, o.window, not o.no_pitch)

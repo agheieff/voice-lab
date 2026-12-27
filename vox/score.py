@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import xml.etree.ElementTree as ET
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -55,6 +57,8 @@ def build(notes: list[dict], lang: str, clock: Clock, transpose: int = 0, hard_c
     LEVELS and takes the place of dyn.
     """
     notes = [n for n in notes if not n.get("rest")]
+    if not notes or not (notes[0].get("lyric") or notes[0].get("ph")):
+        raise ValueError("the first note has no syllable" if notes else "no notes to sing")
     groups: list[list[dict]] = []
     for n in notes:  # syllable: the notes sung on it
         if n.get("lyric") or n.get("ph") or not groups:
@@ -72,6 +76,8 @@ def build(notes: list[dict], lang: str, clock: Clock, transpose: int = 0, hard_c
         key = words._clean(spelled)
         if all(g[0].get("ph") for g in part):
             deal = [list(g[0]["ph"]) for g in part]
+        elif any(g[0].get("ph") for g in part):
+            raise ValueError(f"{spelled!r}: give the sounds of every syllable of the word, or of none")
         else:
             ph = (sounds or {}).get(key) or words.text(
                 [g[0].get("lyric") or "" for g in part], lang, **({"hard_c": True} if hard_c and lang == "la" else {}))
@@ -154,20 +160,34 @@ def breathe(notes: list[dict], clock: Clock, ease: float = 10.0, inside: bool = 
 
 
 def dental(ph: list[str], lang: str) -> list[str]:
-    """The labels call Italian, Latin and French t and d dental."""
-    swap = {"t": "t̪", "d": "d̪", "g": "ɡ"} if lang in ("it", "la", "fr") else {"g": "ɡ"}
+    """t and d as the labels of the language have them; outside German, English, Korean and Chinese they are dental."""
+    swap = {"g": "ɡ"} if lang in ("de", "en", "ko", "zh") else {"t": "t̪", "d": "d̪", "g": "ɡ"}
     return [swap.get(p, p) for p in map(phones._nfc, ph)]
+
+
+def read(path: str | Path) -> ET.Element:
+    """A MusicXML file, plain or compressed (.mxl)."""
+    if not zipfile.is_zipfile(path):
+        return ET.parse(path).getroot()
+    with zipfile.ZipFile(path) as z:
+        inside = ET.fromstring(z.read("META-INF/container.xml")).find(".//{*}rootfile").get("full-path")
+        return ET.fromstring(z.read(inside))
+
+
+def parts(root: ET.Element) -> dict[str, str]:
+    """Their names by their ids."""
+    return {p.get("id"): (p.findtext("part-name") or "").strip() or p.get("id") for p in root.iter("score-part")}
 
 
 def musicxml(path: str | Path, part: str, verse: str = "1") -> tuple[list[dict], dict]:
     """One sung line of a MusicXML score: notes as in build(), and tempi, dynamics and bar starts.
 
-    Repeats are not unrolled. Grace notes are left out.
+    part is a name or an id; its first voice is read. Repeats are not unrolled. Grace notes are left out.
     """
-    import xml.etree.ElementTree as ET
-
-    root = ET.parse(path).getroot()
-    pid = next(p.get("id") for p in root.iter("score-part") if p.findtext("part-name") == part)
+    root = read(path)
+    pid = next((i for i, name in parts(root).items() if part in (i, name)), None)
+    if pid is None:
+        raise ValueError(f"no part {part!r} in {path}; there are: {', '.join(parts(root).values())}")
     step = dict(C=0, D=2, E=4, F=5, G=7, A=9, B=11)
     notes: list[dict] = []
     info: dict = dict(tempi=[], dynamics=[], bars=[], repeats=[])
@@ -205,6 +225,8 @@ def musicxml(path: str | Path, part: str, verse: str = "1") -> tuple[list[dict],
                                 n["lyric"] = "~".join(  # some editions print a dash in front of a syllable
                                     t.text.strip().lstrip("–—- \u00a0") for t in ly.findall("text") if t.text)
                                 n["join"] = ly.findtext("syllabic") in ("begin", "middle")
+                        if e.find("notations/articulations/breath-mark") is not None:
+                            n["breath"] = True
                         notes.append(n)
                     if e.find("chord") is None:
                         q += d

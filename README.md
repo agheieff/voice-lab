@@ -29,15 +29,15 @@ python -m vox.render songs/apres-un-reve.musicxml out.wav --lang fr --singer FR-
 
 With a graphics card on Linux, install with `uv sync` (NVIDIA, 3 GB) or `uv sync --extra rocm` (AMD, 6 GB) instead, and
 add `--device cuda` to the last command, for AMD too. This song, 2¾ minutes long, then takes about 1¼ minutes on a
-Radeon RX 9060 XT. A processor with twelve fast cores needs about eight times the length of the music, and with
-`--steps 8 --takes 2` about its length. By the measurements 8 steps are as good as 48; fewer takes leave more slips.
+Radeon RX 9060 XT. A processor with twelve fast cores needs about four times the length of the music, and with
+`--steps 8 --takes 2` about twice. By the measurements 8 steps are as good as 48; fewer takes leave more slips.
 
 Made and tested on Linux, on that card and on a processor. NVIDIA cards, macOS and Windows should work but have not
 been tried.
 
 ## Your own music
 
-Export a MusicXML file that has the words as lyrics (MuseScore: File, Export):
+Export a MusicXML file, plain or compressed, that has the words as lyrics (MuseScore: File, Export):
 
 ```sh
 python -m vox.render song.musicxml out.wav --lang de --part Soprano --singer DE-Soprano-1
@@ -47,6 +47,7 @@ python -m vox.render song.musicxml out.wav --lang de --part Soprano --singer DE-
 | --- | --- |
 | `--list` | the singers, and the range each one is at home in; outside it the words blur |
 | `--lang` | `it la fr de es en ru`; for `ja ko zh` write the sounds as lyrics, in brackets: `[k a]` |
+| `--part` | its name; without it, the first part that has words |
 | `--singer` | one singer or a mix: `DE-Tenor-1:1 IT-Bass-2:2` |
 | `--accent` | whose pronunciation, for a language the singer never sang |
 | `--manner` | whose way of singing |
@@ -56,8 +57,11 @@ python -m vox.render song.musicxml out.wav --lang de --part Soprano --singer DE-
 | `--takes`, `--tries` | how many performances and renderings to choose the best from |
 | `--seed` | another performance |
 
-Rests and breath marks are breaths. Where they are too far apart, more are added, after punctuation if possible. A
-syllable in brackets always gives the sounds themselves, in any language. Repeats are not unrolled.
+Rests and breath marks are breaths. Where they are too far apart, more are added, after punctuation if possible. Only
+the first voice of a part is read, and repeats are not unrolled.
+
+Sounds in brackets work in every language, for whole words: `[k o r]`. Their symbols are in `vox/phones.py`. MuseScore
+puts a space inside a lyric with Ctrl+Space, on a Mac Opt+Space.
 
 In Python:
 
@@ -105,23 +109,24 @@ score + words ──► plan ──► performance ──► mel picture ──�
 
 Vibrato, scoops, closures and breaths are learnt, not written as rules. A few rules choose and correct (`sing.py`): of
 several takes of a phrase the cleanest is kept, slow drift inside a held note is limited, and what the networks still
-get wrong at the edges of phrases is set to curves measured on three of the singers.
+get wrong at the edges of phrases is set to fixed curves, most of them measured on three of the singers.
 
 ## How close it is
 
-Movement inside held notes, on the test phrase. The last column is the middle 80 % of 18 classical singers of VocalSet:
+Movement inside held notes: eight performances of the test phrase, their middle and extremes, against the middle 80 % of
+18 classical singers of VocalSet. The voice moves like the calmer ones.
 
 | | this voice | singers |
 | --- | --- | --- |
-| pitch, semitones | 0.47 | 0.39–0.67 |
-| vibrato, semitones either side | 0.67 | 0.53–0.95 |
-| vibrato, turns a second | 5.4 | 5.0–6.0 |
-| loudness, dB | 0.84 | 0.69–1.19 |
-| colour from one frame to the next, dB | 2.8 | 2.6–4.7 |
+| pitch, semitones | 0.43 (0.35–0.50) | 0.39–0.67 |
+| vibrato, semitones either side | 0.62 (0.49–0.70) | 0.53–0.95 |
+| vibrato, turns a second | 5.3 (5.2–5.4) | 5.0–6.0 |
+| loudness, dB | 0.79 (0.68–0.87) | 0.69–1.19 |
+| colour from one frame to the next, dB | 2.5 (2.1–2.7) | 2.6–4.7 |
 
 The voice was given the sounds, timing, pitch and loudness of twenty recordings kept out of its training, and made the
 rest itself. A recogniser trained on the same singers gives the right sound about the same probability there as in the
-recordings sent through the same vocoder: vowels .59 against .60, voiced consonants .46 and .45, voiceless .50 and .47.
+recordings sent through the same vocoder: vowels .61 against .60, voiced consonants .48 and .45, voiceless .52 and .47.
 
 In a whole song all of it comes from the networks, and the words get harder. Share of the sounds that are clear to this
 recogniser (it gives them at least 0.7 of what the same sound gets in recordings on average), in the pieces of the
