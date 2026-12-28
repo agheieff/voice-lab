@@ -10,7 +10,7 @@ stems/, with the plan beside it (.npz); band.wav, without which the voices sing 
 which film/ draws the score to the sound. A stem that exists is not sung again without --fresh.
 
 It may also have
-  sounds.json      {"word": "s o u n d s"} where the dictionary has none or another. Under the name of a part all its
+  sounds.json      {"word": "s o u n d s"} where the dictionary has none or another. Under a line name from look all its
                    words at once, "d̪ o , n a | n o , b i s". vox/phones.py has the symbols
   sung.musicxml    if what is sung is not what is printed, as with ornaments; played.musicxml, the same for the band
 
@@ -30,9 +30,10 @@ its bars, or "end":
              In these four "*" stands for all other parts, and without names they are meant for all
   style      whatever vox.sing.Style has, for everybody
   singers    [{"part": ..., "voices": [...]}, ...]: a voice is a singer or a mix, {singer: weight}. More, if wanted:
+             xml_voice, the MusicXML voice to sing (default 1), and staff if the part reuses a voice number;
              style, for these alone; accent; manners, one singer for each voice; seed; gain;
              at, metres right of the middle and away from the microphones; spread, metres from the first to the last;
-             only, [[from, to], ...], silent elsewhere; tag, for a second row with the same part;
+             only, [[from, to], ...], silent elsewhere; tag, for a second row with the same written line;
              group: rows with the same name are one singer, with one level. If sung.musicxml has as several parts
              what the score prints as one, it is the name of that part, and film/ finds its notes
   band       [{"part": ..., "as": "V1"}, ...], with gain, pan, pedal; vox/accompany.py has the instruments.
@@ -51,6 +52,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from functools import cache
 from pathlib import Path
+from urllib.parse import quote
 
 import numpy as np
 import soundfile as sf
@@ -69,8 +71,22 @@ HALLS = dict(church=room.CHURCH, chamber=room.CHAMBER, theatre=room.THEATRE)
 PLAN = ("ph", "word", "note", "f0", "loud", "noise")  # what is kept beside a stem
 KEYS = dict(piece="lang pitch tempo phrases sway timing waits breaths ease lean loud tech style singers band band_gain "
                   "band_at early ride hall wet lufs title from by words voice language about",
-            singers="part voices style accent manners seed gain at spread only tag group",
+            singers="part xml_voice staff voices style accent manners seed gain at spread only tag group",
             band="part as gain pan pedal")
+
+
+def _line(row: dict) -> dict:
+    """The written line, independent of how many singers sing it."""
+    return dict(part=row["part"], xml_voice=str(row.get("xml_voice", 1)),
+                staff=str(row["staff"]) if row.get("staff") is not None else None)
+
+
+def _name(part: str, xml_voice: str | int, staff: str | int | None) -> str:
+    """Keep existing stem names for the default line. Voice ids can be arbitrary text."""
+    if staff is None and str(xml_voice) == "1":
+        return part
+    where = f"-s{quote(str(staff), safe='')}" if staff is not None else ""
+    return f"{part}{where}-v{quote(str(xml_voice), safe='')}"
 
 
 class Piece:
@@ -90,8 +106,10 @@ class Piece:
             raise ValueError(f"no words under the notes of {self.sung}")
         if len(set(self.parts)) < len(self.parts):
             raise ValueError(f"{self.sung} has two parts of the same name: {', '.join(self.parts)}")
-        self.texts = {k: v for k, v in sounds.items() if k in self.parts}
-        self.sounds = {words._clean(k): v for k, v in sounds.items() if k not in self.parts}
+        self.written = {self.all[p.get("id")]: score.lyric_lines(p) for p in root.findall("part")}
+        names = set(self.parts) | {_name(**line) for line in self.lines(self.parts)}
+        self.texts = {k: v for k, v in sounds.items() if k in names}
+        self.sounds = {words._clean(k): v for k, v in sounds.items() if k not in names}
         self.info = score.musicxml(self.sung, self.parts[0])[1]
         self.map = tempo.Piece(self.info["measures"], self.info["tempi"], names=self.info["numbers"])
         self.end = self.map.end
@@ -120,6 +138,23 @@ class Piece:
         x = self.want.get(key, none)
         return x.get(part, x.get("*", none)) if isinstance(x, dict) else x
 
+    def lines(self, parts: list[str]) -> list[dict]:
+        """Each selected line once, in score order and then the order of the singers."""
+        lines = []
+        for part in parts:
+            rows = [r for r in self.want.get("singers", []) if self.all.get(r.get("part"), r.get("part")) == part]
+            if not rows:  # look also works before piece.json is written
+                written = self.written.get(part, [])
+                for v, s in written:
+                    row = dict(part=part, xml_voice=v)
+                    if sum(w == v for w, _ in written) > 1:
+                        row["staff"] = s
+                    rows.append(row)
+            for row in rows or [dict(part=part)]:
+                if (line := _line(row)) not in lines:
+                    lines.append(line)
+        return lines
+
     def clock(self) -> score.Clock:
         """Quarters to seconds, for everybody."""
         tempi = [(self.at(q), *t) for q, *t in self.want.get("tempo", [])] or [
@@ -127,7 +162,8 @@ class Piece:
         phrases = [(self.at(a), self.at(b), *(w or [1.0])) for a, b, *w in self.want.get("phrases", [])]
         if self.manner:
             order = sorted(self.all.values(), key=lambda p: p not in self.parts)  # who sings goes before who plays
-            tune = tempo.melody([score.musicxml(self.sung, p)[0] for p in order], self.info["measures"])
+            tune = tempo.melody([score.musicxml(self.sung, **line)[0] for line in self.lines(order)],
+                                self.info["measures"])
             own = dict(groups=dict(phrase=phrases)) if phrases else {}
             c = tempo.clock(tempo.scored(tune, self.info, [t[:2] for t in tempi], **own), self.manner)
         else:
@@ -139,7 +175,7 @@ class Piece:
         waits = {self.at(q): s for q, s in self.want.get("waits", {}).items()}
         return c.wait(waits) if waits else c
 
-    def notes(self, part: str) -> list[dict]:
+    def notes(self, part: str, *, xml_voice: str | int = "1", staff: str | int | None = None) -> list[dict]:
         """What is sung, as score.build takes it, with all that is said about it."""
         def table(key: str) -> list[tuple]:
             return [(self.at(q), x) for q, x in self.own(key, part) or []]
@@ -148,14 +184,15 @@ class Piece:
             return next((x for p, x in rows if abs(p - q) < 1e-3), 0.0)
 
         lang = self.own("lang", part, "la")
-        notes, info = score.musicxml(self.sung, part)
+        notes, info = score.sung_line(self.sung, part, xml_voice=xml_voice, staff=staff)
         score.marked(notes, lang, table("loud") or info["dynamics"])
-        if part in self.texts:
-            text = [(score.spoken(s, lang), i + 1 < len(w)) for w in (w.split(",") for w in self.texts[part].split("|"))
+        name = _name(part, xml_voice, staff)
+        if name in self.texts:
+            text = [(score.spoken(s, lang), i + 1 < len(w)) for w in (w.split(",") for w in self.texts[name].split("|"))
                     for i, s in enumerate(w)]
             sung = [n for n in notes if n.get("lyric")]
             if len(text) != len(sung):
-                raise ValueError(f"{part} has {len(sung)} syllables in the score and {len(text)} in sounds.json")
+                raise ValueError(f"{name} has {len(sung)} syllables in the score and {len(text)} in sounds.json")
             for n, (ph, join) in zip(sung, text):
                 n |= dict(ph=ph, join=join)
         lean, tech, moved = table("lean"), table("tech"), list(late(self.map, self.manner.get("plan") or {}).items())
@@ -169,10 +206,12 @@ class Piece:
             score.breathe(notes, self.clock(), self.want.get("ease", 7.0))
         return notes
 
-    def song(self, part: str, to: str = "end") -> score.Song:
+    def song(self, part: str, to: str = "end", *, xml_voice: str | int = "1",
+             staff: str | int | None = None) -> score.Song:
         """What a singer sings, up to a place."""
         lang, end = self.own("lang", part, "la"), self.at(to)
-        return score.build([n for n in self.notes(part) if n["q"] < end], lang, self.clock(), self.want.get("pitch", 0),
+        notes = self.notes(part, xml_voice=xml_voice, staff=staff)
+        return score.build([n for n in notes if n["q"] < end], lang, self.clock(), self.want.get("pitch", 0),
                            sounds={k: score.spoken(v, lang) for k, v in self.sounds.items()})
 
     def crew(self) -> list[tuple[str, dict, int]]:
@@ -180,10 +219,10 @@ class Piece:
         rows = self.want.get("singers", [])
         if not rows or not all(r.get("part") and r.get("voices") for r in rows):
             raise ValueError(f"{self.dir / 'piece.json'} needs singers, each with part and voices; see vox/stage.py")
-        out = [(f"{r['part']}{r.get('tag', '')}-{k + 1}".replace("/", "-"), r, k)
+        out = [(f"{_name(**_line(r))}{r.get('tag', '')}-{k + 1}".replace("/", "-"), r, k)
                for r in rows for k in range(len(r["voices"]))]
         if len({name for name, *_ in out}) < len(out):
-            raise ValueError("where two rows have the same part, one needs a tag")
+            raise ValueError("where two rows have the same line, one needs a tag")
         return out
 
     def style(self, row: dict, k: int, **more) -> Style:
@@ -205,14 +244,14 @@ def _one(names: list | tuple | dict, name: str, what: str) -> int:
 def look(p: Piece) -> None:
     c = p.clock()
     print(f"{p.name}: {p.end:g} quarters, {c(p.end):.0f} s; language: {p.want.get('lang', 'la')}")
-    for part in p.parts:
-        s = p.song(part)
+    for line in p.lines(p.parts):
+        part, s = _name(**line), p.song(**line)
         midi = np.array([m for y in s.syllables for _, m in y.notes])
         long = np.array([b - a for _, a, b in score.placed(s)])
         most = np.percentile(np.repeat(midi, (long * 50).astype(int) + 1), [5, 95])
         print(f"\n{part}: {len(s.syllables)} syllables, {len(midi)} notes, MIDI {midi.min()} to {midi.max()}, for nine "
               f"tenths of the time {most[0]:.0f} to {most[1]:.0f}; the shortest note {long.min() * 1000:.0f} ms")
-        for who in sorted({w for r in p.want.get("singers", []) if r["part"] == part for v in r["voices"]
+        for who in sorted({w for r in p.want.get("singers", []) if _line(r) == line for v in r["voices"]
                            for w in ([v] if isinstance(v, str) else v)} & set(SINGERS)):
             if out := sum(not SINGERS[who][0] <= m <= SINGERS[who][1] for m in midi):
                 print(f"   {out} notes outside the range of {who}, {SINGERS[who][0]} to {SINGERS[who][1]}")
@@ -225,13 +264,16 @@ def look(p: Piece) -> None:
 
 
 def sing(p: Piece, load: Callable[[], Singer], o: argparse.Namespace) -> None:
-    crew = p.crew()
-    if strange := set(o.only) - {x for name, r, _ in crew for x in (name, r["part"])}:
+    def names(name: str, row: dict) -> set[str]:
+        return {name, row["part"], _name(**_line(row))}
+
+    crew, only = p.crew(), set(o.only)
+    if strange := only - {x for name, r, _ in crew for x in names(name, r)}:
         raise ValueError(f"nobody sings {sorted(strange)[0]!r}; there are: {', '.join(name for name, *_ in crew)}")
-    todo = [(name, r, k) for name, r, k in crew if (not o.only or {name, r["part"]} & set(o.only))
+    todo = [(name, r, k) for name, r, k in crew if (not only or names(name, r) & only)
             and (o.fresh or not (p.dir / f"stems/{name}.wav").exists())]
     how = dict(takes=o.takes, tries=o.tries, again=o.again)
-    ready = [(name, p.song(r["part"]), p.style(r, k, **how)) for name, r, k in todo]
+    ready = [(name, p.song(**_line(r)), p.style(r, k, **how)) for name, r, k in todo]
     for *_, st in ready:
         if who := load().unknown(st):
             raise ValueError(f"no singer {who!r}; python -m vox.render --list names them")
@@ -270,7 +312,7 @@ def mix(p: Piece) -> None:
         if not k:
             st = p.style(r, k)
             sung[r.get("group", r["part"])] += [
-                x for x in score.placed(rubato.free(p.song(r["part"]), st.rubato, st.seed, st.against))
+                x for x in score.placed(rubato.free(p.song(**_line(r)), st.rubato, st.seed, st.against))
                 if not only or any(a - 1e-6 <= x[0] < b - 1e-6 for a, b in only)]
     sounds, seats, gains = [], [], []
     for name, r, k in crew:
@@ -303,7 +345,7 @@ def main() -> None:
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("what", choices=("look", "sing", "band", "mix"))
     a.add_argument("folder", nargs="+", type=Path)
-    a.add_argument("--only", nargs="*", default=[], metavar="NAME", help="these parts, or stems such as Soprano-2")
+    a.add_argument("--only", nargs="*", default=[], metavar="NAME", help="these parts, lines or individual stems")
     a.add_argument("--fresh", action="store_true", help="sing again what is there already")
     a.add_argument("--takes", type=int, default=8, help="performances to choose from, phrase by phrase")
     a.add_argument("--tries", type=int, default=3, help="renderings to choose from")
