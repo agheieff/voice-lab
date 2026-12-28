@@ -26,6 +26,7 @@ class Timeline:
         self.names = names
         self.files, self.clips, parts, base = [], [], {k: [] for k in FRAME}, 0
         self.readers = ThreadPoolExecutor(4)
+        self._wave_locks = [threading.Lock() for _ in names]
         self.base = []
         for s in names:
             d = SETS / s
@@ -58,7 +59,16 @@ class Timeline:
 
         Not through a memory map: when memory is short that fetches a window in hundreds of small pieces."""
         i = int(np.searchsorted(self.base, a, "right")) - 1
-        return np.frombuffer(os.pread(self.files[i].fileno(), 2 * n * HOP, 2 * (a - self.base[i]) * HOP), "<i2")
+        f = self.files[i]
+        size, offset = 2 * n * HOP, 2 * (a - self.base[i]) * HOP
+        if hasattr(os, "pread"):
+            samples = os.pread(f.fileno(), size, offset)
+        else:
+            # On Windows the readers share a file position. Keep each seek and read together.
+            with self._wave_locks[i]:
+                f.seek(offset)
+                samples = f.read(size)
+        return np.frombuffer(samples, "<i2")
 
     def end(self, clip: dict) -> int:
         """The frame after the last one of the clip's set."""
