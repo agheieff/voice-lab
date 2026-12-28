@@ -2,21 +2,27 @@
 
 ## The models
 
-They are files of the release [s01](https://github.com/agheieff/voice-lab/releases/tag/s01); `python -m vox.fetch` gets
-them and compares their checksums. All were trained from nothing, on 26 December 2026.
+They are files of the release [s02](https://github.com/agheieff/voice-lab/releases/tag/s02), 0.4 GB; `python -m vox.fetch`
+gets them and compares their checksums. All were trained here, on 27 and 28 December 2026, `voice2` beginning with the
+first voice of 26 December, the others from nothing.
 
 | File | What it is | Parameters | Learnt from |
 | --- | --- | --- | --- |
-| `voice1.pt` | what a singer's sound looks like: mel pictures by flow matching | 61.9 M | GTSinger and VocalSet, 88 hours, 40 singers |
-| `perf1.pt` | how singers move: pitch, loudness and breath noise by flow matching | 25.6 M | GTSinger, 81 hours, 20 singers |
-| `time1.pt` | how long consonants and breaths take | 1.9 M | GTSinger |
-| `aligner.pt` | recognises sounds; it repaired the labels and chooses the clearest rendering | 10.7 M | GTSinger |
-| `diction.json` | how well the aligner recognises every sound in recordings kept out of the training | | |
-| `voice1.train.pt` | the state from which the training of `voice1` can go on; not needed to sing | | |
+| `voice2.pt` | what a singer's sound looks like: mel pictures by flow matching | 62.1 M | GTSinger, VocalSet and M4Singer, 118 hours, 58 of the 60 singers |
+| `perf2.pt` | how singers move: pitch, loudness and breath noise by flow matching | 25.6 M | GTSinger and M4Singer, 110 hours, 40 singers |
+| `time2.pt` | how long consonants, closures and breaths take | 1.9 M | GTSinger |
+| `ear.pt` | hears which sound is sung; it placed the labels, reads the examples of `--like` and `vox.mend`, and chooses the clearest rendering | 10.8 M | all of them |
+| `plain.json` | how plainly the ear hears every sound in the recordings | | |
+| `voice2.train.pt` | the state from which the training of `voice2` can go on, 0.8 GB; not needed to sing, `python -m vox.fetch resume` gets it | | |
+
+The first models, `voice1.pt` and its companions, stay in the release
+[s01](https://github.com/agheieff/voice-lab/releases/tag/s01), for the code of that version. Two of them still serve
+training: `aligner.pt` to find the sounds of VocalSet, `voice1.pt` as the beginning of `voice2`. `python -m vox.fetch
+train` gets those.
 
 A model file holds the weights, the names of the singers as the data sets give them (such as `IT-Bass-1`), and the
 list of the clips kept out of the training. `VS-f1` to `VS-f9` and `VS-m1` to `VS-m11` sang mostly exercises for
-VocalSet and have no manner of singing in `perf1`; `--manner` borrows another singer's.
+VocalSet and have no manner of singing in `perf2`; `--manner` borrows another singer's.
 
 [README.md](README.md) says how good they are and where they fail.
 
@@ -25,13 +31,15 @@ VocalSet and have no manner of singing in `perf1`; `--manner` borrows another si
 | Material | What for | Terms |
 | --- | --- | --- |
 | [GTSinger](https://github.com/AaronZ345/GTSinger), Yu Zhang and others, 2024, as of February 2025 | training, all models | CC BY-NC-SA 4.0 |
-| [VocalSet](https://zenodo.org/records/1442513), Julia Wilkins, Prem Seetharaman, Alison Wahl and Bryan Pardo, 2018 | training, `voice1` | CC BY 4.0 |
+| [VocalSet](https://zenodo.org/records/1442513), Julia Wilkins, Prem Seetharaman, Alison Wahl and Bryan Pardo, 2018 | training, `voice2` and `ear` | CC BY 4.0 |
+| [M4Singer](https://github.com/M4Singer/M4Singer), Lichao Zhang and others, 2022 | training, `voice2`, `perf2` and `ear`; `vox.fetch` gets it from [a copy](https://huggingface.co/datasets/cyjin-yl/m4singerForDiffSingerSVS) | CC BY-NC-SA 4.0 |
 | [PC-NSF-HiFiGAN 2025.02](https://openvpi.github.io/vocoders/), OpenVPI Team | the last step, from mel picture to sound | weights CC BY-NC-SA 4.0 |
 | [SingingVocoders](https://github.com/openvpi/SingingVocoders), OpenVPI Team | `vox/vocoder.py` is a port of it | [MIT](licenses/SingingVocoders.txt) |
-| [RMVPE](https://github.com/Dream-High/RMVPE), Haojie Wei and others, 2023 | pitch, for training and measuring; `vox/rmvpe.py` is a rewriting of it | [Apache 2.0](licenses/RMVPE.txt) |
+| [RMVPE](https://github.com/Dream-High/RMVPE), Haojie Wei and others, 2023 | the pitch of recordings, also for training and measuring; `vox/rmvpe.py` is a rewriting of it | [Apache 2.0](licenses/RMVPE.txt) |
 | [Weights for it](https://github.com/yxlllc/RMVPE/releases/tag/230917), yxlllc | the same | none stated |
 | [MFA dictionaries](https://github.com/MontrealCorpusTools/mfa-models), Montreal Corpus Tools | French, German, English, Spanish and Russian words | CC BY 4.0 |
 | [SingMOS-Pro](https://github.com/South-Twilight/SingMOS), Yuxun Tang and others, 2025 | `vox.judge`; not needed to sing | MIT |
+| [Schubert Winterreise Dataset 2.1](https://zenodo.org/records/10839767), Christof Weiß and others, 2021 | when the beats come in two recordings, from which `vox/tempi/huesch-1933.json` and `fischer-dieskau-1955.json` were read; none of it is included | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
 | [*Après un rêve*](https://musescore.com/user/27638568/scores/6810863), OpenScore Lieder Corpus, transcribed by ashmoggs | `songs/apres-un-reve.musicxml` | CC0 |
 | [*Cara sposa*](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=1308), typeset by Björn Sothmann for Mutopia | `songs/cara-sposa.ly`, unchanged | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) |
 | *Cruda Amarilli* (1605), `madrigal.5.1` of the [music21](https://github.com/cuthbertLab/music21) corpus, after the edition Ut Orpheus ODH 19A | only the pitches and lengths, in `songs/cruda-amarilli.notes.json` | the file states none; the corpus warns of possible limits on commercial use |
@@ -46,8 +54,8 @@ others.
 - **Code: MIT**, see [LICENSE](LICENSE). `vox/rmvpe.py` follows code under the Apache 2.0 licence, `vox/vocoder.py`
   code under the MIT licence of its own authors; both texts are in [licenses](licenses).
 - **Models and sound samples: [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).** Name this
-  repository, GTSinger, VocalSet and OpenVPI; no commercial use; pass on what you make from them under the same terms.
-  For a commercial version, train on other recordings and use another vocoder.
+  repository, GTSinger, M4Singer, VocalSet and OpenVPI; no commercial use; pass on what you make from them under the
+  same terms. For a commercial version, train on other recordings and use another vocoder.
 - **Scores:** as in the table, for the files. The music and the words themselves are in the public domain, and the
   singing uses nothing else of them.
 
@@ -71,6 +79,14 @@ the recorded singers, or anybody else, had sung what the computer made: when you
                and Chen, Yuxin and Yang, Chen and Zhou, Jiecheng and Cheng, Xinyu and Zhao, Zhou},
   booktitle = {Advances in Neural Information Processing Systems},
   year      = {2024}
+}
+
+@inproceedings{zhang2022m4singer,
+  title     = {M4Singer: A Multi-Style, Multi-Singer and Musical Score Provided Mandarin Singing Corpus},
+  author    = {Zhang, Lichao and Li, Ruiqi and Wang, Shoutong and Deng, Liqun and Liu, Jinglin and Ren, Yi and
+               He, Jinzheng and Huang, Rongjie and Zhu, Jieming and Chen, Xiao and Zhao, Zhou},
+  booktitle = {Thirty-sixth Conference on Neural Information Processing Systems, Datasets and Benchmarks Track},
+  year      = {2022}
 }
 
 @inproceedings{wilkins2018vocalset,

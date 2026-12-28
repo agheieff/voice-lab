@@ -1,6 +1,6 @@
 [project]
 name = "voice-lab"
-version = "1.0"
+version = "2.0"
 description = "A singing voice learnt from recorded singers: a score with words in, singing out"
 readme = "README.md"
 requires-python = ">=3.12"

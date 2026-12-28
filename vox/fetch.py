@@ -2,21 +2,26 @@
 
     python -m vox.fetch                          the models, the vocoder and the dictionaries: all that singing
                                                  needs (0.5 GB)
-    python -m vox.fetch tracker                  RMVPE, to measure renders and to train (0.4 GB)
-    python -m vox.fetch judge                    SingMOS-Pro, for vox.judge, vox.realness and vox.tune (1.3 GB)
-    python -m vox.fetch resume                   the state from which the training of voice1 goes on (0.8 GB)
+    python -m vox.fetch tracker                  RMVPE, which reads the pitch of recordings: to go on from one, to
+                                                 measure and to train (0.4 GB)
+    python -m vox.fetch judge                    SingMOS-Pro, for vox.judge and vox.realness (1.3 GB)
+    python -m vox.fetch train                    two models of the first version, with which training began (0.3 GB)
+    python -m vox.fetch resume                   the state from which the training of voice2 goes on (0.8 GB)
     python -m vox.fetch vocalset                 recordings of 20 classical singers (2.1 GB, 2.6 unpacked)
     python -m vox.fetch gtsinger [Italian ...]   recordings of 20 singers in nine languages, or some of them (42 GB)
+    python -m vox.fetch m4singer                 recordings of 20 singers of Mandarin pop (11 GB)
 
-Everything comes from its publisher under the publisher's terms, see MODELS.md. Files are compared with the
-SHA-256 they had in December 2026; of GTSinger that is the lists of recordings, not each recording, and those
-are asked for in the version of February 2025. What is there already is not fetched again.
+Everything comes from its publisher under the publisher's terms, see MODELS.md; M4Singer from a copy, because its
+authors give it out where a program cannot fetch it. Files are compared with the SHA-256 they had in December 2026; of
+GTSinger and M4Singer that is the lists of recordings, not each recording, and those are asked for in the version of
+February and of April 2025. What is there already is not fetched again.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sys
 import threading
 import time
@@ -26,6 +31,7 @@ import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from pathlib import Path
 
 from .paths import DATA, RAW
 
@@ -36,27 +42,29 @@ class File:
     to: str  # under data/
     sha: str
     holds: str = ""  # an archive is unpacked beside itself; this file is there afterwards
+    size: int = 0  # in bytes; tells a file of one's own, or of another version, from this one
 
 
-HERE = "https://github.com/agheieff/voice-lab/releases/download/s01"
+HERE = "https://github.com/agheieff/voice-lab/releases/download"
 OPENVPI = "https://github.com/openvpi/vocoders/releases/download/pc-nsf-hifigan-44.1k-hop512-128bin-2025.02"
 VOCODER = "pc_nsf_hifigan_44.1k_hop512_128bin_2025.02"
 MFA = "https://raw.githubusercontent.com/MontrealCorpusTools/mfa-models/9cbc4c96af41b8a0acbd98eb75888839af9f1e17"
 SINGMOS = "https://github.com/South-Twilight/SingMOS/releases/download/ckpt_v3"
 GTSINGER = "https://huggingface.co/datasets/GTSinger/GTSinger/resolve/4426c862beed558b7e1cb8a4dce7e8c0c83bb208"
+M4SINGER = ("cyjin-yl/m4singerForDiffSingerSVS", "698f70bd2f4b865bb8976069916e8cacdf810e5c")
 
 GROUPS = {
     "": [
-        File(f"{HERE}/voice1.pt", "models/voice1.pt",
-             "314fcb3679c73ac5357ab643c601fee4a29c0d6a78ecd04e85660bf2f260bb7d"),
-        File(f"{HERE}/perf1.pt", "models/perf1.pt",
-             "c90cdf34dc648a2738389eb3eba6a899e704acbc412d46b5a37688fb0407d8b0"),
-        File(f"{HERE}/time1.pt", "models/time1.pt",
-             "add60dbf56ba79e6fa839bf49a01df91e803362dc737b80545ca916c49a1411a"),
-        File(f"{HERE}/aligner.pt", "models/aligner.pt",
-             "5abb6e423e738c0a434b5f3d25801cc6f5f278adc5d9084162d6633878ede21b"),
-        File(f"{HERE}/diction.json", "models/diction.json",
-             "2f1706895e95dff1ff5fb233e0955bc581cf985874316e7235b77806de2a422d"),
+        File(f"{HERE}/s02/voice2.pt", "models/voice2.pt",
+             "a140635df56bd041bfee0f3cf32cced20e5d1e6d5f09008c7cb79b7e4eb19462", size=248620606),
+        File(f"{HERE}/s02/perf2.pt", "models/perf2.pt",
+             "98862715962cc12b8c9fdebe5e17cb461d7cbc3015f374eb387017130afda94c", size=102639231),
+        File(f"{HERE}/s02/time2.pt", "models/time2.pt",
+             "300e8724809f6bcc402ef235ececd3ae9adb6cc6d3f84c22a9583ea25a3ecdce", size=7466998),
+        File(f"{HERE}/s02/ear.pt", "models/ear.pt",
+             "9abcd61a6e4351468564196c70b23c08114e24043bca735119cc963a029fe549", size=43085592),
+        File(f"{HERE}/s02/plain.json", "models/plain.json",
+             "1ccafba1d606543a30273b80a437e131dff4e917f64d5a543241b7577d5501dc", size=145390),
         File(f"{OPENVPI}/{VOCODER}.zip", "raw/vocoder/vocoder.zip",
              "9d98ba73727f2abb75172cf8249d75182237e8472fc3b6ed09c721ae8b0e83c6", f"{VOCODER}/model.ckpt"),
         File(f"{MFA}/dictionary/french/mfa/french_mfa.dict", "raw/lexicon/french_mfa.dict",
@@ -78,9 +86,15 @@ GROUPS = {
         File(f"{SINGMOS}/ft_wav2vec2_large_ll60k_mdf_p1_200epochs_all_192epochs.pth", "raw/singmos/pro.pth",
              "85be234135b95d0264269d5f5ce00a361ae8fbd5ed4e6551f13cc6ce3b198f6a"),
     ],
+    "train": [
+        File(f"{HERE}/s01/aligner.pt", "models/aligner.pt",
+             "5abb6e423e738c0a434b5f3d25801cc6f5f278adc5d9084162d6633878ede21b", size=43000004),
+        File(f"{HERE}/s01/voice1.pt", "models/voice1.pt",
+             "314fcb3679c73ac5357ab643c601fee4a29c0d6a78ecd04e85660bf2f260bb7d", size=247647818),
+    ],
     "resume": [
-        File(f"{HERE}/voice1.train.pt", "models/voice1.train.pt",
-             "a4ed88182a57ec58997475f9ac4b02156970c809d1d2f5087e8b464a0d19ac48"),
+        File(f"{HERE}/s02/voice2.train.pt", "models/voice2.train.pt",
+             "b3c6e7d46e4eca4bdb53e4485618656d50ba7c4fcfbc707352e1bacb6fe286c4", size=819918818),
     ],
     "vocalset": [
         File("https://zenodo.org/records/1442513/files/VocalSet11.zip?download=1", "raw/vocalset/VocalSet11.zip",
@@ -106,7 +120,8 @@ def _open(url: str):
 def get(f: File) -> None:
     out = DATA / f.to
     if (out.parent / f.holds if f.holds else out).exists():
-        print(f"{f.to}: already there")
+        other = f.size and out.stat().st_size != f.size
+        print(f"{f.to}: already there" + (", but not the published one; move it away to fetch that" if other else ""))
         return
     out.parent.mkdir(parents=True, exist_ok=True)
     part, digest, got, said = out.with_name(out.name + ".part"), hashlib.sha256(), 0, 0.0
@@ -134,23 +149,37 @@ def get(f: File) -> None:
     print(f"\r{f.to}: {got / 1e6:.1f} MB, checked          ")
 
 
-def gtsinger(languages: list[str], threads: int = 32) -> None:
-    """The labelled recordings one by one, slowing down when the server asks for it."""
+def gtsinger(languages: list[str]) -> None:
     names = []
     for lang in languages or list(LABELS):
         to = f"raw/gtsinger/processed/{lang}/metadata.json"
         get(File(f"{GTSINGER}/processed/{lang}/metadata.json", to, LABELS[lang]))
         names += [x["wav_fn"].removesuffix(".wav") + ".wav" for x in json.loads((DATA / to).read_text("utf-8"))]
-    names = [n for n in dict.fromkeys(names) if not (RAW / "gtsinger/wav" / n).exists()]
+    many(GTSINGER, names, RAW / "gtsinger/wav", "gtsinger")
+
+
+def m4singer() -> None:
+    copy, version = M4SINGER
+    base = f"https://huggingface.co/datasets/{copy}/resolve/{version}"
+    get(File(f"{base}/meta.json", "raw/m4singer/meta.json",
+             "50030a56d4529bb460f3088534655e27b75b4e538fcbe4f2ea2a4b968935d433"))
+    with _open(f"https://huggingface.co/api/datasets/{copy}/revision/{version}") as r:
+        files = [x["rfilename"] for x in json.loads(r.read())["siblings"]]
+    many(base, [f for f in files if re.fullmatch(r"[\w-]+/wav/\w+\.wav", f)], RAW / "m4singer/files", "m4singer")
+
+
+def many(base: str, names: list[str], to: Path, title: str, threads: int = 32) -> None:
+    """Recordings one by one, slowing down when the server asks for it."""
+    names = [n for n in dict.fromkeys(names) if not (to / n).exists()]
     lock, count, rest = threading.Lock(), dict(done=0, failed=0, bytes=0), [0.0]
 
     def one(name: str) -> None:
-        out = RAW / "gtsinger/wav" / name
+        out = to / name
         out.parent.mkdir(parents=True, exist_ok=True)
         for turn in range(12):
             time.sleep(max(0.0, rest[0] - time.time()))
             try:
-                with _open(f"{GTSINGER}/{urllib.parse.quote(name)}") as r:
+                with _open(f"{base}/{urllib.parse.quote(name)}") as r:
                     b = r.read()
                 part = out.with_name(out.name + ".part")
                 part.write_bytes(b)
@@ -173,9 +202,9 @@ def gtsinger(languages: list[str], threads: int = 32) -> None:
         jobs = [pool.submit(one, n) for n in names]
         while any(not j.done() for j in jobs):
             time.sleep(2)
-            print(f"\rgtsinger: {count['done']} of {len(names)} recordings, {count['bytes'] / 1e9:.1f} GB", end="",
+            print(f"\r{title}: {count['done']} of {len(names)} recordings, {count['bytes'] / 1e9:.1f} GB", end="",
                   flush=True)
-    print(f"\rgtsinger: {count['done']} recordings fetched, {count['failed']} failed"
+    print(f"\r{title}: {count['done']} recordings fetched, {count['failed']} failed"
           + ("; run it again for those" if count["failed"] else "") + "          ")
 
 
@@ -183,6 +212,8 @@ def main() -> None:
     group, *rest = sys.argv[1:] or [""]
     if group == "gtsinger" and set(rest) <= set(LABELS):
         return gtsinger(rest)
+    if group == "m4singer" and not rest:
+        return m4singer()
     if group not in GROUPS or rest:
         raise SystemExit(__doc__)
     for f in GROUPS[group]:

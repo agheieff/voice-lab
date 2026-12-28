@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import queue
 import threading
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import torch
@@ -22,42 +24,71 @@ class Timeline:
 
     def __init__(self, names: list[str]) -> None:
         self.names = names
-        self.waves, self.clips, parts, base = [], [], {k: [] for k in FRAME}, 0
+        self.files, self.clips, parts, base = [], [], {k: [] for k in FRAME}, 0
+        self.readers = ThreadPoolExecutor(4)
         self.base = []
         for s in names:
             d = SETS / s
-            w = np.memmap(d / "wave.i16", "<i2", "r")
-            n = len(w) // HOP
+            n = (d / "wave.i16").stat().st_size // (2 * HOP)
             for k, t in FRAME.items():
                 a = np.fromfile(d / f"{k}.bin", t)
                 assert len(a) == n, (s, k, len(a), n)
                 parts[k].append(a)
             for c in json.loads((d / "clips.json").read_text("utf-8")):
                 self.clips.append(c | dict(set=s, at=c["at"] + base))
-            self.waves.append(w)
+            self.files.append(open(d / "wave.i16", "rb"))
             self.base.append(base)
             base += n
         self.n = base
         self.f = {k: np.concatenate(v) for k, v in parts.items()}
         self.singers = sorted({c["singer"] for c in self.clips})
+        self.weight = {c["singer"]: c["weight"] for c in self.clips if "weight" in c}
         sid = {s: i for i, s in enumerate(self.singers)}
         n_of = [c["n"] for c in self.clips]
         self.f["singer"] = np.repeat([sid[c["singer"]] for c in self.clips], n_of).astype("u1")
+        # whether the technique was written down at all
+        self.f["tech_said"] = np.repeat([int(c.get("tech_said", 1)) for c in self.clips], n_of).astype("u1")
         self.f["lang"] = np.repeat([LANGS.index(c["lang"]) if c["lang"] else len(LANGS)
                                     for c in self.clips], n_of).astype("u1")
         self.f["bel"] = np.repeat([{"bel canto": 1, "": 2}.get(c["method"], 0) for c in self.clips],
                                   n_of).astype("u1")  # 2: not said
 
     def wave(self, a: int, n: int) -> np.ndarray:
-        """n frames of sound from frame a; a window must not leave its set."""
+        """n frames of sound from frame a; a window must not leave its set.
+
+        Not through a memory map: when memory is short that fetches a window in hundreds of small pieces."""
         i = int(np.searchsorted(self.base, a, "right")) - 1
-        o = (a - self.base[i]) * HOP
-        return np.asarray(self.waves[i][o:o + n * HOP])
+        return np.frombuffer(os.pread(self.files[i].fileno(), 2 * n * HOP, 2 * (a - self.base[i]) * HOP), "<i2")
 
     def end(self, clip: dict) -> int:
         """The frame after the last one of the clip's set."""
         i = self.names.index(clip["set"])
         return self.base[i + 1] if i + 1 < len(self.base) else self.n
+
+    def stretches(self, held: set[str] = frozenset()) -> list[list[tuple[int, int]]]:
+        """For every singer the parts of the timeline where nobody else sings, held clips left out."""
+        out: list[list[tuple[int, int]]] = [[] for _ in self.singers]
+        last = None
+        for c in self.clips:
+            key = (c["set"], c["singer"])
+            if c["id"] in held:
+                last = None
+                continue
+            row = out[self.singers.index(c["singer"])]
+            if last == key and row and row[-1][1] == c["at"]:
+                row[-1] = (row[-1][0], c["at"] + c["n"])
+            else:
+                row.append((c["at"], c["at"] + c["n"]))
+            last = key
+        return out
+
+    def half(self, new: list[str], weight: dict[str, float]) -> dict[str, float]:
+        """Weights by which the new singers together are drawn as often as all the others."""
+        much = {s: 0.0 for s in self.singers}
+        for c in self.clips:
+            much[c["singer"]] += c["n"] * weight.get(c["singer"], 1.0)
+        rest = sum(v for s, v in much.items() if s not in new)
+        return weight | {s: weight.get(s, 1.0) * rest / (len(new) * much[s]) for s in new if rest}
 
     def windows(self, size: int, weight: dict[str, float] | None = None, held: set[str] = frozenset()
                 ) -> tuple[np.ndarray, np.ndarray]:
@@ -73,28 +104,64 @@ class Timeline:
 
     def window(self, starts: list[int], size: int, keys: tuple[str, ...], sound: bool = True
                ) -> dict[str, torch.Tensor]:
-        b = {k: torch.from_numpy(np.stack([self.f[k][a:a + size] for a in starts])) for k in keys}
+        return self.pieces([[(a, size)] for a in starts], keys, sound)
+
+    def pieces(self, rows: list[list[tuple[int, int]]], keys: tuple[str, ...], sound: bool = True
+               ) -> dict[str, torch.Tensor]:
+        """Every row is one or more pieces of the timeline, (first frame, frames), laid end to end."""
+        def lay(get) -> torch.Tensor:
+            return torch.from_numpy(np.stack([np.concatenate([get(a, n) for a, n in r]) for r in rows]))
+
+        b = {k: lay(lambda a, n, v=self.f[k]: v[a:a + n]) for k in keys}
         if sound:
-            b["wave"] = torch.from_numpy(np.stack([self.wave(a, size) for a in starts]))
+            b["wave"] = torch.from_numpy(np.stack(list(self.readers.map(
+                lambda r: np.concatenate([self.wave(a, n) for a, n in r]), rows))))
         return b
 
     def batches(self, size: int, batch: int, seed: int, keys: tuple[str, ...], sound: bool = True,
                 weight: dict[str, float] | None = None, held: set[str] = frozenset(),
-                ahead: int = 6) -> Iterator[dict[str, torch.Tensor]]:
+                ahead: int = 6, pairs: int = 0) -> Iterator[dict[str, torch.Tensor]]:
+        """Random windows. The first `pairs` rows of a batch begin with something else by the same singer; cut says
+        how many frames of it."""
         at, p = self.windows(size, weight, held)
         held_mask = np.ones(self.n, bool)
         for c in self.clips:
             if c["id"] in held:
                 held_mask[c["at"]:c["at"] + c["n"]] = False
+        own = self.stretches(held)
         q: queue.Queue = queue.Queue(ahead)
+
+        def pair(rng: np.random.Generator, a: int) -> list[tuple[int, int]]:
+            n = 64 * int(rng.integers(2, 8 * size // 1024))  # frames of the example
+            m = size - n
+            mine = own[int(self.f["singer"][a])]
+            home = next(((u, v) for u, v in mine if u <= a < v), None)
+            if home is None or home[1] - home[0] < m:
+                return [(a, size)]
+            a = min(a, home[1] - m)
+            for _ in range(20):
+                if rng.random() < 0.4:  # close by: the same song and the same day
+                    u, v = home
+                    c = a + int(rng.integers(-6000, 6000))
+                else:
+                    room = np.array([max(0, v - u - n) for u, v in mine], float)
+                    if not room.any():
+                        break
+                    u, v = mine[int(rng.choice(len(mine), p=room / room.sum()))]
+                    c = int(rng.integers(u, v - n + 1))
+                if u <= c <= v - n and (c + n <= a or c >= a + m):
+                    return [(c, n), (a, m)]
+            return [(a, size)]
 
         def work() -> None:
             rng = np.random.default_rng(seed)
             while True:
                 rows = at[rng.choice(len(at), batch, p=p)]
                 s = [int(a + rng.integers(max(1, n))) for a, n in rows]
-                b = self.window(s, size, keys, sound)
-                b["use"] = torch.from_numpy(np.stack([held_mask[a:a + size] for a in s]))
+                lay = [pair(rng, a) if i < pairs else [(a, size)] for i, a in enumerate(s)]
+                b = self.pieces(lay, keys, sound)
+                b["use"] = torch.from_numpy(np.stack([np.concatenate([held_mask[a:a + n] for a, n in r]) for r in lay]))
+                b["cut"] = torch.tensor([r[0][1] if len(r) > 1 else 0 for r in lay])
                 q.put({k: v.pin_memory() for k, v in b.items()})
 
         threading.Thread(target=work, daemon=True).start()

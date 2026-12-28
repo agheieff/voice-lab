@@ -1,0 +1,17 @@
+{
+  "about": "the average of the four conductors",
+  "habits": {
+    "whole": {"start": -2.1, "end": 3.9, "crest": 0.7},
+    "section": {"start": 0.3, "end": 0.5, "crest": 0.7},
+    "phrase": {"start": 1.0, "end": 1.1, "crest": 0.5},
+    "half": {"start": 1.8, "end": 0.3, "crest": 0.3},
+    "ritard": {"to": 0.99, "beats": 6.0, "shape": 3.5, "marked": 0.7},
+    "hold": {"seconds": 1.4, "before": 0.57},
+    "breath": {"seconds": 0.0, "back": 0.0},
+    "weight": {"long": 3.7, "high": 0.9, "leap": -0.6, "busy": -3.2},
+    "lilt": {"2": [0.2, -0.2], "3": [-0.4, -0.9, 1.3], "4": [1.0, -0.0, -1.0, 0.0]},
+    "inside": {"dotted": 0.0, "pairs": 0.0, "triple": 0.0},
+    "wander": {"size": 7.9, "beats": 3.0, "loose": 13.0},
+    "pace": {"faster": 0.0, "contrast": 1.0}
+  }
+}

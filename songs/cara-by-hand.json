@@ -1,0 +1,22 @@
+{
+ "about": "Cara sposa, bars 1 to 28, freer than any of the performers in vox/tempi; nobody's, an example of a plan by hand",
+ "habits": {
+  "phrase": {"start": 7, "end": 14, "crest": 0.55},
+  "half": {"start": 3, "end": 4, "crest": 0.5},
+  "weight": {"high": 6, "long": 3, "leap": 4}
+ },
+ "plan": {
+  "by hand": [
+   {"from": 9, "to": 11, "tempo": 0.94},
+   {"at": "12:2", "times": 1.12},
+   {"at": "16:1", "times": 1.2},
+   {"at": "18:1", "times": 1.25},
+   {"from": 19, "to": 20, "tempo": 1.06},
+   {"from": 21, "to": "21:3", "down to": 0.72, "shape": 2},
+   {"before": "21:3.5", "breath": 0.2},
+   {"from": 22, "to": 24, "tempo": 1.08},
+   {"from": 26, "to": 27, "down to": 0.7, "shape": 3},
+   {"note": "12:2", "late": 70}
+  ]
+ }
+}

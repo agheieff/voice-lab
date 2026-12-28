@@ -1,11 +1,13 @@
 """Render the pieces: one stem per singer, then the room.
 
-    python -m songs.show OUT_DIR PIECE [PIECE ...] [--voice voice1 --perf perf1 --time time1]
-                         [--device cpu] [--steps 24] [--seed 1] [--takes 24 --tries 3] [--only Basso]
+    python -m songs.show OUT_DIR PIECE [PIECE ...] [--voice voice2 --perf perf2 --time time2]
+                         [--device cpu] [--steps 8] [--seed 1] [--takes 16 --tries 6] [--only Basso]
+                         [--style rubato=0.9 diction=0.8] [--timing vox/tempi/norris-1926.json]
 
 PIECE is dona, cara, apres, cruda or jacques. Stems are kept (OUT_DIR/stems), so a mix can be redone
 without singing again: --mix. The accompaniments are not part of this repository; without them the voice
-sings alone. MuseScore makes them: python -m songs.apres OUT_DIR, python -m songs.cara OUT_DIR.
+sings alone. MuseScore makes them: python -m songs.apres OUT_DIR, python -m songs.cara OUT_DIR. --timing is for these
+two and has to be given there too, so every timing needs an OUT_DIR of its own.
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ import numpy as np
 import soundfile as sf
 import soxr
 
-from vox import room
+from vox import room, tempo
 from vox.audio import SR, save
 from vox.score import Song
 from vox.sing import Singer, Style
@@ -28,6 +30,7 @@ from vox.sing import Singer, Style
 from . import apres, cara, cruda, dona, jacques
 
 LEAD = 0.9
+PLAN = ("ph", "word", "note", "f0", "loud", "noise")  # what is kept beside a stem
 
 
 @dataclass
@@ -51,28 +54,33 @@ class Piece:
 
 def choir(song: Callable[[str], Song], rows: dict[str, tuple], vibrato: float, seed: int) -> dict[str, Part]:
     """rows: singer, whose pronunciation is borrowed if the language is foreign to the singer, place, gain."""
-    return {v: Part(lambda v=v: song(v), Style(voice={who: 1.0}, accent=accent, vibrato=vibrato, seed=seed + i),
+    return {v: Part(lambda v=v: song(v), Style(voice={who: 1.0}, accent=accent, vibrato=vibrato, rubato=0.0,
+                                               seed=seed + i),  # they have to stay together
                     place, gain) for i, (v, (who, accent, place, gain)) in enumerate(rows.items())}
 
 
-def pieces() -> dict[str, Piece]:
+def pieces(timing: dict | None = None) -> dict[str, Piece]:
+    """timing: habits of tempo or a plan (vox/tempo.py), for apres and cara."""
+    own = tempo.soloist(timing or {})
     out = {"dona": Piece({"solo": Part(dona.song, Style(voice={"IT-Bass-1": 1.0}))}, room.CHAMBER, -3.0)}
     out["cruda"] = Piece(choir(lambda v: cruda.song(v, transpose=-5), {
         "Canto": ("IT-Soprano-1", "", (-1.3, 2.8), 0), "Quinto": ("FR-Tenor-1", "IT-Bass-1", (1.35, 2.8), 0),
         "Alto": ("DE-Soprano-1", "IT-Soprano-1", (-0.65, 2.55), 0),
         "Tenor": ("DE-Tenor-1", "IT-Bass-1", (0.7, 2.55), 0),
-        "Basso": ("IT-Bass-2", "", (0.0, 2.45), 1)}, 0.6, 10), room.CHAMBER, 1.5)
-    out["apres"] = Piece({"voice": Part(lambda: apres.song(transpose=-12), Style(voice={"FR-Tenor-1": 1.0}, seed=5),
-                                        (0.0, 2.6))}, room.CHAMBER, 1.0, band="piano/apres.wav", band_gain=-6.0)
+        "Basso": ("IT-Bass-2", "", (0.0, 2.45), 1)}, 0.3, 10), room.CHAMBER, 1.5)
+    out["apres"] = Piece({"voice": Part(lambda: apres.song(transpose=-12, timing=timing), Style(
+        voice={"FR-Tenor-1": 1.0}, seed=5, **(dict(rubato=0.7) | own)), (0.0, 2.6))},
+                         room.CHAMBER, 1.0, band="piano/apres.wav", band_gain=-6.0)
     desk = dict(V1=(-2.6, 4.2), V2=(2.6, 4.2), VA=(1.0, 5.4), VC=(-1.0, 5.4), DB=(0.4, 7.0))
-    out["cara"] = Piece({"rinaldo": Part(cara.song, Style(voice={"IT-Soprano-1": 1.0}, seed=7), (0.0, 2.9))},
+    out["cara"] = Piece({"rinaldo": Part(lambda: cara.song(timing=timing), Style(
+        voice={"IT-Soprano-1": 1.0}, seed=7, **(dict(rubato=0.7) | own)), (0.0, 2.9))},
                         room.THEATRE, 1.0, band_gain=-6.0, band_at=LEAD - 0.08,  # bows speak late
                         players={k: (f"strings/cara-{k}.wav", x, -3.0 * (k == "DB")) for k, x in desk.items()})
     native = dict(fr=("FR-Soprano-1", 62, 0), it=("IT-Bass-1", 50, 1), de=("DE-Soprano-1", 62, 1),
                   ru=("RU-Alto-1", 62, 0), es=("ES-Bass-1", 50, 0), en=("EN-Alto-1", 62, 0),
                   zh=("ZH-Tenor-1", 50, 0))
     out["jacques"] = Piece({k: Part(lambda k=k, n=n, i=i: jacques.song(k, n, start=8.0 * i, bpm=104),
-                                    Style(voice={v: 1.0}, bel=b, vibrato=0.5, seed=40 + i),
+                                    Style(voice={v: 1.0}, bel=b, rubato=0.0, seed=40 + i),
                                     ((i - 3) * 0.55, 2.2 + 0.1 * abs(i - 3)))
                             for i, (k, (v, n, b)) in enumerate(native.items())}, room.CHAMBER)
     return out
@@ -83,7 +91,7 @@ def sing(g: Singer, p: Part, seed: int, steps: int, plan: Path) -> np.ndarray:
     st.seed += 1000 * seed
     y, f = g.sing(p.song(), st, lead=LEAD, tail=1.5, steps=steps)
     plan.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(plan, **{k: f[k] for k in ("ph", "word", "note", "f0", "loud", "noise")})
+    np.savez_compressed(plan, **{k: f[k] for k in PLAN})
     return y
 
 
@@ -122,18 +130,20 @@ def main() -> None:
     a = argparse.ArgumentParser()
     a.add_argument("out", type=Path)
     a.add_argument("pieces", nargs="+")
-    a.add_argument("--voice", default="voice1")
-    a.add_argument("--perf", default="perf1")
-    a.add_argument("--time", default="time1")
+    a.add_argument("--voice", default="voice2")
+    a.add_argument("--perf", default="perf2")
+    a.add_argument("--time", default="time2")
     a.add_argument("--device", default="cpu")
-    a.add_argument("--steps", type=int, default=24)
+    a.add_argument("--steps", type=int, default=8)
     a.add_argument("--seed", type=int, default=0)
     a.add_argument("--takes", type=int, default=8, help="performances per part; each phrase keeps the cleanest")
     a.add_argument("--tries", type=int, default=1, help="renderings per part, of which the clearest is kept")
     a.add_argument("--only", nargs="*")
+    a.add_argument("--style", nargs="*", default=[], metavar="KEY=NUMBER", help="any number of vox.sing.Style")
+    a.add_argument("--timing", default="", help="habits of tempo or a plan of the piece: FILE.json[:AMOUNT]")
     a.add_argument("--mix", action="store_true")
     o = a.parse_args()
-    all_, g = pieces(), None
+    all_, g = pieces(tempo.asked(o.timing) if o.timing else None), None
     for name in o.pieces:
         piece, stems = all_[name], {}
         for part, p in piece.parts.items():
@@ -146,6 +156,8 @@ def main() -> None:
                     g = Singer(o.voice, o.perf, o.time, o.device)
                 t = time.time()
                 p.style.takes, p.style.tries = o.takes, o.tries
+                for k, v in (q.split("=") for q in o.style):
+                    setattr(p.style, k, type(getattr(p.style, k))(float(v)))
                 y = sing(g, p, o.seed, o.steps, f.with_suffix(".npz"))
                 save(f, y, SR, "FLOAT")
                 print(f"{name} {part}: {len(y) / SR:.1f} s in {time.time() - t:.0f} s", flush=True)

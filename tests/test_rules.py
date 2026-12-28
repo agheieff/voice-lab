@@ -7,9 +7,12 @@ What needs the dictionaries or the trained models is skipped until python -m vox
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -18,8 +21,29 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from songs import apres, cara, dona, jacques, show  # noqa: E402
-from vox import lily, mmconv, phones, render, room, score, sing, timing, words  # noqa: E402
-from vox.audio import FPS, SR  # noqa: E402
+from vox import (  # noqa: E402
+    adopt,
+    buzz,
+    critic,
+    ear,
+    example,
+    lily,
+    mend,
+    mmconv,
+    odd,
+    pack,
+    perform,
+    phones,
+    render,
+    room,
+    rubato,
+    score,
+    sing,
+    timing,
+    voice,
+    words,
+)
+from vox.audio import BANDS, FPS, SR, load, save  # noqa: E402
 from vox.paths import MODELS, RAW  # noqa: E402
 
 spelling = pytest.mark.skipif(not all((RAW / f"lexicon/{d}.dict").exists() for d in words.DICTS.values()),
@@ -137,6 +161,13 @@ def test_the_first_note_needs_a_syllable() -> None:
         score.build([dict(q=0, dur=1, midi=60), dict(q=1, dur=1, midi=60, lyric="a")], "la", score.Clock([(0, 60)]))
 
 
+def test_an_excerpt_may_end_inside_a_word() -> None:
+    n = [dict(q=0, dur=1, midi=60, lyric="no", join=True), dict(q=1, dur=1, midi=60, lyric="bis"),
+         dict(q=2, dur=1, midi=60, lyric="pa", join=True)]
+    s = score.build(n, "la", score.Clock([(0, 60)]))
+    assert s.words == ["nobis", "pa"] and len(s.syllables) == 3
+
+
 def test_sounds_are_given_for_whole_words() -> None:
     n = [dict(q=0, dur=1, midi=60, lyric="pa", join=True), dict(q=1, dur=1, midi=60, lyric="[k e m]", ph=list("kem"))]
     with pytest.raises(ValueError, match="every syllable"):
@@ -177,6 +208,48 @@ def test_long_notes_keep_their_pitch_and_vibrato() -> None:
     assert np.ptp(out[100:300]) == pytest.approx(1.0, abs=0.2)
 
 
+def test_vibrato_is_told_from_a_slide() -> None:
+    n = 200
+    t = np.arange(n) / FPS
+    since, note, held = np.arange(n) % 100, np.r_[np.full(100, 60), np.full(100, 64)], np.ones(n, bool)
+    slide = note + 1.5 * np.exp(-since / 6)  # into every note from above
+    assert perform.swing(slide + 0.4 * np.sin(2 * np.pi * 5.5 * t), held, note, since) == pytest.approx(0.4, rel=0.1)
+    assert perform.swing(slide, held, note, since) < 0.05
+    assert perform.swing(slide[:40], held[:40], note[:40], since[:40]) is None
+
+
+def test_how_a_singer_sings_is_read_off_the_recordings() -> None:
+    n, t = 240, np.arange(240) / FPS
+    clips, f0 = [], []
+    for k, (who, wide) in enumerate([("A", 0.1), ("A", 0.3), ("A", 0.3), ("B", 0.8), ("C", 0.0)]):
+        clips.append(dict(singer=who, at=k * n, n=n))
+        f0.append(440 * 2 ** ((k + wide * np.sin(2 * np.pi * 5.5 * t)) / 12))
+    f = dict(ph=np.full(5 * n, phones.ID["a"]), voiced=np.ones(5 * n), note=np.repeat(np.arange(69, 74), n),
+             n_since=np.tile(np.arange(n), 5), f0=np.concatenate(f0))
+    f["ph"][4 * n:] = phones.ID["m"]
+    tl = SimpleNamespace(clips=clips, f=f)
+    assert perform.habit(tl, "A") == [69, 71, pytest.approx(0.3, abs=0.04)]
+    assert perform.habit(tl, "B") == [72, 72, pytest.approx(0.8, abs=0.08)]
+    assert perform.habit(tl, "C") == [73, 73, None]  # not a single long vowel
+
+
+@pytest.mark.parametrize("wish", [0.1, 0.4, 0.9])
+def test_the_vibrato_becomes_as_wide_as_wished(wish: float) -> None:
+    def answer(told: float) -> float:  # hardly anything for a while, and then much
+        return 0.05 + 1.2 / (1 + np.exp(-8 * (told - 1.0)))
+
+    assert answer(sing.aim(answer, wish)) == pytest.approx(wish, abs=0.1 * wish + 0.03)
+    assert sing.aim(lambda told: None, wish) == wish  # no long notes to tell it from
+
+
+def test_a_vibrato_is_tried_all_over_the_song() -> None:
+    held = np.zeros(6500, bool)
+    held[100:300] = held[1200:2000] = held[4100:4900] = held[6100:6480] = True
+    at = sing.places(held, size=1000, most=3)
+    assert list(at[[0, -1]]) == [1000, 6499] and len(at) == 2500 and (np.diff(at) > 0).all()
+    assert list(sing.places(held[:700])) == list(range(700))
+
+
 def test_vibrato_has_a_limit() -> None:
     t, first, pitch = note(400)
     out = sing._steady(2.0 * np.sin(2 * np.pi * 5.5 * t / FPS), first, pitch, 0.75)
@@ -197,43 +270,333 @@ def test_the_clean_take_is_kept_and_mended() -> None:
     ph = np.array([phones.ID[p] for p, n in row for _ in range(n)])
     rest = np.isin(ph, sing.REST)
     clean = np.where(rest, -60.0, -20.0)
-    clean[120:132] = -50  # an s nobody would hear
     holed = clean.copy()
     holed[70:80] = -45
     loud = np.stack([holed, clean])
     off, level, _ = sing.best(ph, np.array([0, 30]), (np.zeros_like(loud), loud, loud - 25))
     assert level[70:80].min() == pytest.approx(-20)
-    assert level[122:130].max() == pytest.approx(-40, abs=1)
 
 
-def test_a_soft_stop_is_let_go() -> None:
-    ph = np.array([phones.ID[p] for p, n in [("a", 60), ("p", 10), ("ɔ", 60)] for _ in range(n)])
-    loud = np.interp(np.arange(130), [55, 61, 63, 78], [-20, -45, -45, -20])
-    assert sing._release(loud, 60, 70)[0] < 4
-    sing.mend(ph, np.zeros(130, bool), loud, loud - 25)
-    assert sing._release(loud, 60, 70)[0] > 8
-    assert loud[40:55] == pytest.approx(-20) and loud[80:] == pytest.approx(-20)
+def test_no_vowel_is_swallowed_beside_a_consonant() -> None:
+    row = [("SP", 20), ("d̪|", 8), ("d̪", 2), ("o", 90), ("v", 8), ("e", 90), ("SP", 20)]
+    ph = np.array([phones.ID[phones._nfc(p)] for p, n in row for _ in range(n)])
+    clean = np.where(np.isin(ph, sing.REST), -60.0, -20.0)
+    late, early, soft = clean.copy(), clean.copy(), clean.copy()
+    late[30:42] = -42  # the o comes in late, the e goes early
+    early[206:218] = -42
+    soft[128:218] = -20 + 8 * np.linspace(-1, 1, 90)  # a swell is none of this
+    price = [sing.accidents(ph, np.zeros(len(ph), bool), 0 * x, x).sum() for x in (clean, late, early, soft)]
+    assert price == pytest.approx([0, 22, 0, 0])  # before a breath a vowel may die away
+    early[108:120] = -42
+    assert sing.accidents(ph, np.zeros(len(ph), bool), 0 * early, early).sum() == pytest.approx(22)
+    for x in (late, early):
+        sing.mend(ph, np.zeros(len(ph), bool), x, noise := x - 25)
+        assert x[32] >= -26.5 and x[117] >= -26.5 and x[40] >= -22.5 and (noise < x - 20).all()
 
 
-def test_a_hissing_stop_is_closed() -> None:
-    ph = np.array([phones.ID[p] for p, n in [("a", 60), ("k", 11), ("e", 60)] for _ in range(n)])
-    loud = np.interp(np.arange(131), [57, 61, 69, 74], [-20, -36, -36, -20])
-    noise = np.where(ph == phones.ID["k"], loud - 1, -45)
-    sing.mend(ph, np.zeros(131, bool), loud, noise)
-    assert (loud[60:71] < -45).sum() >= 4 and loud[68:71].max() > -38
-    assert loud[:56] == pytest.approx(-20) and loud[80:] == pytest.approx(-20)
-
-
-def test_phrases_begin_and_end_as_singers_do() -> None:
-    row = [("AP", 20), ("p", 10), ("a", 60), ("n", 10), ("SP", 20), ("d̪", 12), ("a", 60)]
+def test_the_straightest_take_is_not_the_best() -> None:
+    row = [("SP", 20), ("a", 160), ("SP", 20)]
     ph = np.array([phones.ID[p] for p, n in row for _ in range(n)])
-    loud = np.where(np.isin(ph, sing.VOWEL), -20.0, -55.0)
-    noise = loud - 25
-    sing.mend(ph, np.zeros(len(ph), bool), loud, noise)
-    assert loud[24] < -55 and noise[27] == pytest.approx(-39) and loud[27] == pytest.approx(-39)  # shut, burst
-    assert loud[94:97] == pytest.approx(-26) and loud[99] < -34  # the n holds and lets go
-    assert loud[127] > -39 and noise[127] < -50  # d hums, without noise
-    assert loud[40:80] == pytest.approx(-20)
+    note = np.where(np.isin(ph, sing.REST), 0, 60)
+    wide = np.array([0.02, 0.35, 0.4, 0.45])[:, None]
+    off = wide * np.sin(2 * np.pi * 5.5 * np.arange(200) / FPS)
+    loud = np.tile(np.where(note > 0, -20.0, -60.0), (4, 1))
+    loud[1:, 100:106] = -29  # the takes with a vibrato all have a small accident
+    first = np.array([0, 20, 180])
+    assert np.abs(sing.best(ph, first, (off, loud, loud - 25))[0]).max() < 0.1
+    assert np.abs(sing.best(ph, first, (off, loud, loud - 25), note)[0]).max() > 0.3
+    assert np.abs(sing.best(ph, first, (off, loud, loud - 25), note, 0.0)[0]).max() < 0.1
+
+
+def test_no_long_note_stands_still_where_a_vibrato_is_wished() -> None:
+    ph = np.array([phones.ID[p] for p, n in [("SP", 20), ("a", 300), ("SP", 20)] for _ in range(n)])
+    note = np.repeat([0, 60, 62, 64, 0], [20, 100, 100, 100, 20])
+    wave = 0.5 * np.sin(2 * np.pi * 5.5 * np.arange(340) / FPS)
+    off = np.stack([np.where(note == 62, 0.02 * wave, wave), wave])
+    loud = np.tile(np.where(note > 0, -20.0, -60.0), (2, 1))
+    loud[1, 150:156] = -26  # the lively take has a small accident
+    first = np.flatnonzero(np.r_[True, np.diff(note) != 0])
+    kept = [np.abs(sing.best(ph, first, (off, loud, loud - 25), note, w)[0][note == 62]).max() for w in (0.5, 0.0)]
+    assert kept[0] > 0.4 and kept[1] < 0.1
+
+
+def test_the_song_gets_the_vibrato_and_every_phrase_its_own() -> None:
+    ph = np.array([phones.ID[p] for p in ["AP"] * 20 + ["a"] * 120] * 3)
+    note, first = np.where(ph == phones.ID["a"], 60, 0), np.array([0, 20, 140, 160, 280, 300])
+    phrase = np.repeat([0, 1, 2], 140)
+    wide = np.array([0.2, 0.3, 0.4])[phrase] * np.linspace(0.5, 1.5, 11)[:, None]  # one phrase is warmer than another
+    off = wide * np.sin(2 * np.pi * 5.5 * np.arange(420) / FPS)
+    loud = np.tile(np.where(note > 0, -20.0, -60.0), (11, 1))
+    for wave, want in ((None, (0.2, 0.3, 0.4)), (0.3, (0.2, 0.3, 0.4)), (0.39, (0.26, 0.39, 0.52)),
+                       (0.0, (0.1, 0.15, 0.2))):
+        got = np.abs(sing.best(ph, first, (off, loud, loud - 25), note, wave)[0])
+        assert [got[phrase == k].max() for k in range(3)] == pytest.approx(want, rel=0.32)
+        assert got[phrase == 0].max() < got[phrase == 2].max()
+
+
+def test_a_stop_is_a_closure_and_a_release() -> None:
+    assert phones.states("k a tʃ".split()) == ["k|", "k", "a", "tʃ|", "tʃ"]
+    assert phones.spoken(phones.states("k a tʃ".split())) == "k a tʃ".split()
+    c = dict(id="x", ph=["SP", "k|", "k", "a", "a", "SP"], word=[-1, 0, 0, 0, 0, -1], t0=[0, 0.1, 0.171, 0.2, 0.5, 0.9],
+             pitch=[0, 60, 60, 60, 62, 0], notedur=[0] * 6, kind=[1, 2, 2, 2, 2, 1], tech=[0] * 6, guess=[0] * 6)
+    f = pack.label_frames(c, 100)
+    k = np.flatnonzero(f["ph"] == phones.ID["k|"])
+    assert f["until"][k[0]] / FPS + k[0] / FPS == pytest.approx(0.171, abs=1e-3)  # to the millisecond
+    a = np.flatnonzero(f["ph"] == phones.ID["a"])
+    assert f["since"][a[-1]] > 55 and f["n_since"][a[-1]] < 40  # one held vowel, two notes
+
+
+def test_a_consonant_in_which_the_pitch_turns_is_one_sound() -> None:
+    c = dict(id="x", ph=["SP", "o", "n", "n", "a", "SP"], word=[-1, 0, 0, 0, 0, -1], t0=[0, 0.1, 0.5, 0.55, 0.6, 0.9],
+             pitch=[0, 60, 60, 62, 62, 0], notedur=[0] * 6, kind=[1, 2, 2, 2, 2, 1], tech=[0] * 6, guess=[0] * 6)
+    f = pack.label_frames(c, int(FPS))
+    n = np.flatnonzero(f["ph"] == phones.ID["n"])
+    assert np.all(np.diff(f["since"][n]) == pytest.approx(1)) and f["until"][n[0]] == pytest.approx(len(n), abs=1)
+    assert set(f["ph_next"][n]) == {phones.ID["a"]} and set(f["note"][n]) == {60, 62}
+
+
+def test_known_sounds_are_laid_over_a_recording() -> None:
+    truth, best = np.repeat([0, 2, 3], [10, 5, 15]), np.array([0, 10, 15])  # of four states the second is not there
+    emit = np.where(truth[:, None] == np.arange(4), -0.1, -5.0)
+    row = (emit, np.array([False, True, False, False]), np.array([2, 2, 4, 2]), np.zeros(4))
+    for starts in ear.viterbi([row, (emit, np.zeros(4, bool), *row[2:]), row])[::2]:
+        assert starts[1] == -1 and np.array_equal(starts[[0, 2, 3]], best)
+    must = ear.viterbi([(emit, np.zeros(4, bool), *row[2:])])[0]
+    assert (np.diff(must) >= [2, 2, 4]).all()
+
+
+def test_words_may_say_when_they_are_sung() -> None:
+    text, at = example.hints("the sun,@0.7 glory@3.2,3.9 [l o a]@5,5.5 end")
+    assert text == "the sun, glory [l o a] end" and at == [[], [0.7], [3.2, 3.9], [5.0, 5.5], []]
+    n = 200  # a recording in which nothing can be told from anything
+    lp = np.full((2 * n, len(phones.SYMBOLS)), -3.0, np.float32)
+    c = ear.place(lp, np.zeros((n * 8, 6)), [["n", "a"], ["n", "a"]], n, "it", [[0.5], [1.6]])
+    begin = [t for p, t in zip(c["ph"], c["t0"]) if p == "a"]
+    assert abs(begin[0] - 0.5) < 0.15 and abs(begin[1] - 1.6) < 0.15
+
+
+def test_singing_without_words_is_left_alone() -> None:
+    """The recording says "la mino la mino belle"; the labels know only the last word, and not its last vowel."""
+    heard = "l a m i n o l a m i n o b| b ɛ ɛ ɛ l ə ə ə".split()
+    lp = np.full((8 * len(heard), len(phones.SYMBOLS)), -9.0, np.float32)
+    for i, q in enumerate(heard):
+        lp[8 * i:8 * i + 8, phones.ID[q]] = -0.1
+    n = len(lp) // 2
+    e = np.full((8 * n, 6), -40.0)
+    c = ear.place(lp, e, [["b", "ɛ", "l"]], n, "fr")
+    said = [(p, round(t * ear.RATE / 8)) for p, t in zip(c["ph"], c["t0"]) if p not in (phones.SIL, phones.BREATH)]
+    assert said == [("b|", 12), ("b", 13), ("ɛ", 14), ("l", 17), ("ə", 18)]
+    assert c["holes"] and c["holes"][0][0] < 0.02 and abs(c["holes"][0][1] - 96 / ear.RATE) < 0.02
+
+
+def test_nothing_is_learnt_beside_a_mistake() -> None:
+    n = 40
+    c = dict(id="x", ph=["a", "v", "e"], t0=[0.0, 20 / FPS, 21 / FPS], word=[0, 0, 0], pitch=[60, 62, 62],
+             notedur=[1, 1, 1], kind=[2, 2, 2], tech=[0, 0, 0], guess=[0, 0, 0], bad=[0, 1, 0], n=n)
+    ok = pack.label_frames(c, n)["ok"]
+    assert list(np.flatnonzero(ok == 0)) == [0, *range(20 - pack.NEAR, 21 + pack.NEAR), n - 1]
+
+
+def test_a_neighbour_is_no_mistake() -> None:
+    near = {(a, b): ear.NEAR[phones.ID[phones._nfc(a)], phones.ID[phones._nfc(b)]]
+            for a, b in (("œ̃", "a"), ("s", "z"), ("d̪", "t̪"), ("k", "a"), ("d̪|", "d̪"), ("n", "e"))}
+    assert [z > ear.FAR for z in near.values()] == [True, True, True, False, False, False]
+
+    def clip(singer: str, fit: list[float]) -> dict:
+        return dict(singer=singer, ph=["d"] * len(fit), fit=fit, bad=[0] * len(fit))
+    # one is seldom understood, which costs the other nothing: at most half of what each sings is left out
+    odd, good = ear.judge([clip("A", [-5, -4, -3, -2.5]), clip("B", [-5, -1, -1, 0])])
+    assert odd["bad"] == [1, 1, 0, 0] and good["bad"] == [1, 0, 0, 0]
+
+
+def test_the_ear_takes_no_sound_for_silence() -> None:
+    torch.manual_seed(0)
+    x = torch.zeros(60 * ear.HOP)
+    x[20 * ear.HOP:40 * ear.HOP] = 0.1 * torch.randn(20 * ear.HOP)
+    heard = ear.hear(ear.Ear().eval(), x, torch.zeros(60)).exp()
+    assert (heard[:40, ear.SP] == 1).all() and (heard[80:, ear.SP] == 1).all()
+    assert heard[45:75, ear.SP].max() < 0.9
+
+
+def test_the_longest_consonants_are_not_copied() -> None:
+    n = 101
+    ln = timing.Line(np.full(n, phones.ID["s"]), np.linspace(0.1, 0.2, n), np.ones(n), np.zeros(n, bool),
+                     np.zeros(n, bool), np.zeros(n, int))
+    most = timing.longest([ln])
+    assert np.allclose(most[phones.ID["s"]], (0.19, 0.285)) and np.isfinite(most).all()
+
+
+def test_the_release_of_a_stop_is_found() -> None:
+    n = 400  # steps of 1.45 ms: a vowel, silence, a burst, a vowel
+    e = np.full((n, 6), -20.0)
+    e[150:200] = -80
+    e[200:204, 3:] = -25
+    e[204:215] = -45
+    at = ear.release(e, 0.2, 0.32, 0.15, 0.35)
+    assert at == pytest.approx(200 * ear.FINE / SR, abs=0.003)
+
+
+def test_notes_are_read_from_a_recording() -> None:
+    t = np.arange(400) / FPS
+    midi = np.where(t < 2, 69.3, 71.3) + 0.5 * np.sin(2 * np.pi * 5.5 * t)
+    note, off = example.notes(440 * 2 ** ((midi - 69) / 12), np.ones(400))
+    assert off == pytest.approx(0.3, abs=0.08)
+    assert set(note[:160]) == {69} and set(note[185:]) == {71}
+
+
+def test_a_recording_is_cut_in_its_rests() -> None:
+    n = int(20 * FPS)
+    c = dict(ph=["SP", "l", "a", "SP", "l", "a", "SP"], t0=[0, 3.0, 3.1, 5.0, 12.0, 12.1, 14.0],
+             word=[-1, 0, 0, -1, 1, 1, -1], n=n)
+    c |= {k: [0] * 7 for k in ("pitch", "kind", "notedur", "tech", "guess", "bad", "clear")}
+    a, b = adopt.parts(c)
+    assert abs(a[0] / FPS - 2.65) < 0.02 and abs(a[1] / FPS - 5.35) < 0.02 and abs(b[1] / FPS - 14.35) < 0.02
+    d = adopt.cut(c, *b)
+    assert d["ph"] == ["SP", "l", "a", "SP"] and abs(d["t0"][1] - 0.35) < 0.02 and d["t0"][0] == 0
+    assert d["n"] == b[1] - b[0] and d["word"] == [-1, 1, 1, -1]
+    assert len(pack.label_frames(d, d["n"])["ph"]) == d["n"]
+
+
+def test_a_recording_becomes_a_score() -> None:
+    rows = [("SP", 0, -1, 0), ("t̪|", .1, 0, 64), ("t̪", .2, 0, 64), ("o", .25, 0, 64), ("o", .7, 0, 62),
+            ("ð", .8, 0, 64), ("a", .9, 0, 64), ("AP", 1.4, -1, 0), ("s", 1.8, 1, 60), ("i", 2.0, 1, 60),
+            ("l", 2.4, 2, 59)]
+    ph, t0, word, pitch = zip(*[(phones._nfc(p), t, w, m) for p, t, w, m in rows])
+    e = example.Example(*[np.zeros(1)] * 1, 1.0, dict(ph=ph, t0=t0, word=word, pitch=pitch, n=int(3 * FPS)),
+                        *[np.zeros(1)] * 5, "es", 0.0)
+    a, b, c = example.as_song(e).syllables
+    assert [a.ph, b.ph, c.ph] == [[phones._nfc("t̪"), "o"], ["ð", "a"], ["s", "i", "l"]]
+    assert a.notes == [(.25, 64), (.7, 62)] and a.end == b.notes[0][0] == .9
+    assert b.end == 1.4 and c.notes == [(2.0, 60)]
+
+
+@pytest.mark.skipif(not (MODELS / "time2.pt").exists(), reason="no trained timing model here")
+def test_a_worn_record_is_told_when_its_vowels_begin() -> None:
+    model, singers = timing.load("time2")
+    n = int(5 * FPS)
+    loud = np.full(n, -20.0)
+    loud[int(3.4 * FPS):] = -70
+    e = example.Example(np.zeros(n * 512), 1.0, {}, np.full(n, 440.0), np.ones(n), loud, np.full(n, -45.0),
+                        np.zeros((n, 128)), "en", 0.0)
+    who = SimpleNamespace(timing=model, tsingers=singers)
+    c = mend.by_times(e, "[ɡ l ɔ ɹ i]@1.0,2.0 [tʰ u]@2.6", who, sing.Style()).clip
+    vowels = [t for p, t in zip(c["ph"], c["t0"]) if p in phones.SYLLABIC]
+    assert vowels == pytest.approx([1.0, 2.0, 2.6], abs=0.05)
+    assert c["ph"][-1] == "SP" and c["t0"][-1] == pytest.approx(3.4, abs=0.05)
+    with pytest.raises(ValueError, match="2"):
+        mend.by_times(e, "[ɡ l ɔ ɹ i]@1.0 [tʰ u]@2.6", who, sing.Style())
+
+
+def test_a_mended_place_joins_without_a_seam() -> None:
+    t = np.arange(2 * SR) / SR
+    x, y = np.sin(2 * np.pi * 220 * t), np.sin(2 * np.pi * 220 * t + 1.2)  # the new part is out of step
+    out = mend.join(x, y, SR // 2, SR, (220.0, 220.0))
+    assert np.array_equal(out[: SR // 2 - 800], x[: SR // 2 - 800]) and np.array_equal(out[SR + 800:], x[SR + 800:])
+    level = np.sqrt(np.convolve(out ** 2, np.ones(401) / 401, "valid"))
+    assert level.min() > 0.68  # where the two overlap they do not cancel
+
+
+def test_the_hiss_of_a_record_runs_through_the_mended_place() -> None:
+    rng = np.random.default_rng(0)
+    t = np.arange(6 * SR) / SR
+    tone = sum(np.sin(2 * np.pi * 220 * k * t) / k for k in range(1, 9)) * 0.1
+    x = tone + rng.normal(size=len(t)) * 0.01
+    a, b = 3 * SR, 4 * SR
+    more = mend.hiss(x, tone, a, b)
+    assert more[a:b].std() == pytest.approx(0.01, rel=0.15)
+    assert mend.hiss(tone, tone, a, b).std() < 1e-4  # none in a studio recording
+    assert mend.hiss(x, x, a, b).std() < 0.004  # nor twice
+
+
+def test_the_first_d_of_a_phrase_hums_and_a_t_does_not() -> None:
+    def frames(shut: str) -> np.ndarray:
+        return np.array([phones.ID[phones._nfc(p)] for p, n in (("AP", 20), (shut + "|", 8), (shut, 2), ("o", 40))
+                         for _ in range(n)])
+
+    d, t = frames("d̪"), frames("t̪")
+    f0, loud, noise = np.full(70, 440.0), np.full(70, -20.0), np.full(70, -45.0)
+    loud[:30], noise[:30] = -60, -60
+    level = sing._hum(d, f0, loud, noise)
+    assert np.flatnonzero(level > -90).tolist() == [*range(20, 28)] and level[20] == -33
+    assert -36 < loud[24] < -31 and noise[24] < loud[24] - 12 and 360 < f0[24] < 410 and f0[30] == 440
+    before = loud.copy()
+    assert (sing._hum(t, f0, loud, noise) == -99).all() and (loud == before).all()
+    drawn = sing._draw(torch.full((1, 70, 128), -11.0), d, f0, level)[0].numpy()
+    low = sing.mel(torch.from_numpy(10 ** (-33 / 20) * np.sqrt(2) * np.sin(2 * np.pi * 380 * np.arange(20480) / SR)
+                                    ).float()[None])[0, 20].numpy()
+    assert (drawn[:20] == -11).all() and (drawn[28:] == -11).all() and abs(drawn[24].max() - low.max()) < 0.5
+    hum, shut = (20 * np.log10(sing._hush(p, 70 * 512)[int(24.5 * 512)]) for p in (d, t))
+    assert hum == 0 and shut == pytest.approx(-40)
+
+
+def test_a_sound_leans_towards_another() -> None:
+    un, vin, a, ch = (phones.ID[phones._nfc(p)] for p in ("œ̃", "ɛ̃", "a", "ʃ"))
+    b = dict(ph=[[a, un, un, un]], note=[[45, 45, 60, 70]], ph_next=[[un, a, a, a]])
+    way = sing.lean({k: torch.tensor(v) for k, v in b.items()})
+    assert way["far"][0].tolist() == pytest.approx([0, 1, 0.45, 0]) and way["other"][0].tolist() == [a, vin, vin, vin]
+    assert way["ph_next"][0].tolist() == [un, ch, ch, ch]
+    net = voice.Context(8, 1).eval()
+    b = {k: torch.full((1, 2), v) for k, v in dict(ph=un, ph_prev=a, ph_next=a, since=3, until=3).items()}
+    there = net.frames(b | dict(other=torch.full((1, 2), vin), far=torch.ones(1, 2)))
+    assert torch.allclose(there, net.frames(b | dict(ph=torch.full((1, 2), vin))), atol=1e-6)
+
+
+def test_the_critic_goes_by_what_can_be_heard() -> None:
+    g = torch.Generator().manual_seed(0)
+    real, made = (0.3 * torch.randn(72, critic.SIZE, critic.MELS, generator=g) for _ in range(2))
+    for m in (real, made):
+        m[..., 100:] -= 9  # 78 dB below the rest
+    ph = torch.zeros(72, critic.SIZE, dtype=torch.long)
+
+    def right(m: torch.Tensor) -> float:
+        a, b = critic.judge(real, m, ph, 24)
+        return float((a.mean(1)[:, None] > b.mean(1)[None]).float().mean())
+
+    quiet, loud = made.clone(), made.clone()
+    quiet[..., 100:] += 1
+    loud[..., 40:44] += 1
+    assert torch.equal(critic.audible(quiet), critic.audible(made)) and right(loud) > 0.9
+
+
+def test_a_breath_can_be_heard() -> None:
+    ph = np.array([phones.ID[p] for p in ["a"] * 40 + ["SP"] * 5 + ["AP"] * 35 + ["SP"] * 8 + ["r"] * 8 + ["a"] * 40])
+    noise = np.random.default_rng(0).normal(size=len(ph) * 512)
+
+    def up(breath: float) -> np.ndarray:
+        level = np.where(np.isin(ph, sing.VOWEL), -20.0, breath).repeat(512)
+        return sing._breaths(ph, noise * 10 ** (level / 20), 0)
+
+    soft, loud = up(-55), up(-35)
+    air = ph == phones.ID["AP"]
+    assert 3 < soft[air].max() <= 10 and not soft[~air].any() and not loud.any() and np.abs(np.diff(soft)).max() < 2.5
+
+
+def test_a_z_has_a_voice_but_not_beside_an_s() -> None:
+    def hums(*sounds: str) -> bool:
+        ph = np.array([phones.ID[phones._nfc(p)] for p in ("AP", *sounds, "a") for _ in range(20)])
+        n = len(ph)
+        return bool((sing._hum(ph, np.full(n, 300.0), np.full(n, -20.0), np.full(n, -45.0))[20:40] == -34).all())
+
+    assert hums("ʒ") and hums("v") and hums("v", "ʁ") and not hums("ʁ", "s") and not hums("s") and not hums("m")
+
+
+def test_rubato_can_be_turned_off_and_keeps_the_order() -> None:
+    s = cara.song()
+    assert rubato.free(s, 0) is s
+    for amount in (0.4, 1.0):
+        f = rubato.free(s, amount)
+        t, u = (np.array([t for y in q.syllables for t, _ in y.notes]) for q in (s, f))
+        assert (np.diff(u) > 0).all() and np.abs(u - t).max() < 0.06 + 0.26 * amount
+    assert np.abs(u - t).std() > 0.03
+
+
+def test_the_fixed_lines_of_the_vocoder_go() -> None:
+    t = np.arange(4 * SR) / SR
+    rng = np.random.default_rng(0)
+    sung = 0.01 * rng.normal(size=len(t))
+    lines = sum(0.004 * np.cos(2 * np.pi * SR / 512 * k * t) for k in range(80, 120))
+    left = buzz.buzz(sung + lines) - lines
+    assert np.sqrt(np.mean(left[SR:-SR] ** 2)) < 0.5 * np.sqrt(np.mean(lines ** 2))
 
 
 def test_long_products_go_in_pieces(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -245,14 +608,23 @@ def test_long_products_go_in_pieces(monkeypatch: pytest.MonkeyPatch) -> None:
     assert torch.allclose(mmconv.upconv1d(x, u, b, 8, 4), whole[1])
 
 
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="no ffmpeg here")
+def test_a_recording_from_a_telephone_can_be_read(tmp_path: Path) -> None:
+    x = 0.3 * np.sin(2 * np.pi * 440 * np.arange(SR) / SR)
+    save(tmp_path / "a.wav", x)
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(tmp_path / "a.wav"), str(tmp_path / "a.m4a")], check=True)
+    y = load(tmp_path / "a.m4a")
+    assert len(y) == pytest.approx(SR, abs=2048) and y.std() == pytest.approx(x.std(), rel=0.05)
+
+
 def test_loudness_follows_the_standard() -> None:
     t = np.arange(5 * SR) / SR
     assert room.loudness(np.sin(2 * np.pi * 997 * t)) == pytest.approx(-3.01, abs=0.05)
 
 
-@pytest.mark.skipif(not (MODELS / "time1.pt").exists(), reason="no trained timing model here")
+@pytest.mark.skipif(not (MODELS / "time2.pt").exists(), reason="no trained timing model here")
 def test_vowels_sit_on_the_beat() -> None:
-    model, singers = timing.load("time1")
+    model, singers = timing.load("time2")
     s = dona.song()
     rec = sing.plan(s, model, singers, sing.Style(voice={"IT-Bass-1": 1.0}), lead=0.9)
     first = {}
@@ -264,3 +636,228 @@ def test_vowels_sit_on_the_beat() -> None:
         beat.setdefault(y.word, y.notes[0][0] + 0.9)
     assert max(abs(first[w] - beat[w]) for w in beat) < 0.06
     assert rec["t0"] == sorted(rec["t0"])
+    t = [*rec["t0"], rec["n"] / FPS]
+    opens = {p: [t[i + 1] - t[i] for i, q in enumerate(rec["ph"]) if q == phones._nfc(p)] for p in ("p", "d̪")}
+    assert max(opens["p"]) < 0.04 and max(opens["d̪"]) < 0.03  # Italian does not breathe after a stop
+
+
+def test_no_s_is_weaker_than_singers_have_it():
+    ids = np.array([phones.ID[p] for p in ["SP"] * 5 + ["a"] * 60 + ["s"] * 12 + ["e"] * 40])
+    loud, m, hiss = np.full(len(ids), -20.0), torch.full((1, len(ids), 128), -6.0), slice(65, 77)
+
+    def level(x):
+        return np.percentile(sing.bright(x[0, hiss]), 75)
+
+    m[0, :, 4:40] = 0  # the overtones of the vowels
+    m[0, hiss] = -5.0
+    m[0, hiss] += (11 - 20 - level(m)) / 8.686
+    out = sing._sharpen(m, ids, loud, 0.7)
+    assert level(out) == pytest.approx(level(m) + 14, abs=1)  # raised as far as it may be
+    assert torch.equal(out[0, :65], m[0, :65]) and torch.equal(out[0, 77:], m[0, 77:])
+    assert torch.equal(out[..., :20], m[..., :20])  # what sounds below the hiss stays
+    m[0, hiss] += (11 - 3 - level(m)) / 8.686
+    assert level(sing._sharpen(m, ids, loud, 0.7)) == pytest.approx(11, abs=0.2)  # 31 dB above the vowel
+    m[0, hiss] += 4 / 8.686
+    assert torch.equal(sing._sharpen(m, ids, loud, 0.7), m)
+    m[0, 71:77] -= 12 / 8.686  # it may fade
+    assert torch.equal(sing._sharpen(m, ids, loud, 0.7), m)
+    m[0, 65:71] -= 13 / 8.686  # but it may not begin weakly, even if the rest is strong
+    m[0, 71:77] += 12 / 8.686
+    assert sing.bright(sing._sharpen(m, ids, loud, 0.7)[0, 67:69]).min() > 9.5
+
+
+def test_no_s_hums_like_a_z():
+    ids = np.array([phones.ID[p] for p in ["SP"] * 5 + ["a"] * 60 + ["s"] * 14 + ["e"] * 40])
+    loud, m, low = np.full(len(ids), -20.0), torch.full((1, len(ids), 128), -6.0), (BANDS > 100) & (BANDS < 1000)
+    m[0, 5:, low] = 0
+    m[0, 65:79, 80:] = 0  # the hiss is as strong as it should be
+    for hum, want in ((-10, -36), (-16, -16)):
+        m[0, 65:79, low] = hum / 8.686
+        out = sing._sharpen(m, ids, loud, 0.7)
+        assert out[0, 68:76, low].numpy() * 8.686 == pytest.approx(want, abs=0.1)
+        assert torch.equal(out[0, :66], m[0, :66]) and torch.equal(out[0, 78:], m[0, 78:])
+        assert torch.equal(out[..., 100:], m[..., 100:])
+
+
+def test_the_rendering_with_a_strange_vowel_is_not_chosen(monkeypatch):
+    ph = np.array([phones.ID[p] for p, k in [("SP", 30), ("s", 10), ("a", 100), ("SP", 30)] for _ in range(k)])
+    monkeypatch.setattr(sing.diction, "heard", lambda net, y, voiced, ids: [(20, 30, float(y[0]), "s")])
+    tries = [torch.zeros(1, len(ph), 128) for _ in range(3)]
+    tries[2][:, 40:140, 40] = 3
+    net = SimpleNamespace(inp=SimpleNamespace(weight=torch.zeros(1)))
+    for plain, best in (((40, 41, 44), 1), ((20, 21, 20), 1), ((40, 45, 44), 1), ((44, 41, 40), 0)):
+        pairs = [(m, np.full(len(ph) * sing.HOP, x, np.float32)) for m, x in zip(tries, plain)]
+        assert sing.diction.clearest(net, pairs, ph, ph > 0)[1] == [best]
+    assert sing.diction.clearest(net, pairs[::2], ph, ph > 0)[1] == [0]  # of two nobody knows which one is astray
+
+
+def test_what_did_not_come_off_is_sung_again(monkeypatch):
+    row = [("SP", 20), ("a", 300), ("s", 10), ("e", 200), ("n", 10), ("a", 60), ("SP", 20)]
+    ph = np.array([phones.ID[p] for p, k in row for _ in range(k)])
+    n, s_, e_ = len(ph), slice(317, 334), slice(330, 530)
+
+    def heard(net, y, voiced, ids):  # a sound is as plain as the first band of its picture is high
+        cut = [0, *(np.flatnonzero(np.diff(ids)) + 1), len(ids)]
+        return [(a, c, float(y[(a + c) // 2 * sing.HOP]), phones.SYMBOLS[ids[a]]) for a, c in zip(cut, cut[1:])]
+
+    def mistaken(net, y, voiced, ids):  # and a vowel is taken for another one where that band is over 60
+        return [(a, c, 0.5 if r > 60 else -0.5, "o") for a, c, r, p in heard(net, y, voiced, ids) if p in "ae"]
+
+    monkeypatch.setattr(sing.diction, "heard", heard)
+    monkeypatch.setattr(sing.diction, "mistaken", mistaken)
+    s = sing.Singer.__new__(sing.Singer)
+    s.ear, s.voc = None, SimpleNamespace(long=lambda x, f0: x[..., 0].repeat_interleave(sing.HOP, 1))
+    b = dict(ph=torch.from_numpy(ph)[None], note=torch.full((1, n), 60), f0=torch.full((1, n), 262.0))
+    b["clear"] = torch.where(b["ph"] == phones.ID["a"], 0, 180)  # as it was asked for at first
+    asked = []
+
+    def paint(part, k, push):
+        assert (part["clear"][0].numpy() == np.where(ph == phones.ID["a"], 0, 255)).all()
+        cut = np.flatnonzero(np.diff(part["known"][0].numpy(), prepend=1, append=1))
+        asked.append([(int(a), int(c)) for a, c in cut.reshape(-1, 2)])
+        x = torch.zeros(1, n, 128)
+        x[..., 0] = [20.0, 45.0, 5.0, 0.0, 0.0, 0.0][k]
+        x[..., 40] = 0.1 * k
+        return x
+
+    good = torch.zeros(1, n, 128)
+    good[..., 0] = 42
+    weak, closed = good.clone(), good.clone()
+    weak[:, 320:330, 0], weak[:, 530:540, 0] = 2, 39  # the second one is as good as it gets
+    closed[:, e_, 40] = 3  # one rendering has another vowel
+    assert torch.equal(s.again(b, [good] * 3, good, paint), good) and not asked
+    out = s.again(b, [weak], weak, paint)
+    assert asked == [[(317, 334), (527, 544)]] * 6 and (out[0, s_, 0] == 45).all()
+    assert torch.equal(out[0, :317], weak[0, :317]) and torch.equal(out[0, 334:], weak[0, 334:])
+    asked.clear()
+    out = s.again(b, [good, closed, good], closed, paint)
+    assert asked == [[(330, 530)]] * 6 and out[0, e_, 40].max() < 0.3 and torch.equal(out[0, :330], good[0, :330])
+    asked.clear()
+    taken = good.clone()
+    taken[:, e_, 0] = 65  # all renderings have it, so only the ear can know
+    out = s.again(b, [taken] * 3, taken, paint)
+    assert asked == [[(330, 530)]] * 6 and (out[0, e_, 0] == 20).all()  # the first try that is heard as itself
+
+    def hard(part, k, push):
+        x = paint(part, k, push)
+        x[..., 0], x[..., 100] = 45 + (k == 0), 5.0 * (k == 0)
+        return x
+
+    out = s.again(b, [weak], weak, hard)
+    assert (out[0, s_, 0] == 45).all() and (out[0, s_, 100] == 0).all()  # plain, but not by hitting harder
+
+
+def test_a_clock_can_wait():
+    c = score.Clock([(0, 60)]).wait({4: 0.5, 6: 0.25})
+    assert [c(q) for q in (3, 4, 5, 6)] == [3, 4.5, 5.5, 6.75] and (c.end(4), c.end(6), c.end(5)) == (4, 6.5, 5.5)
+    notes = [dict(q=0, dur=4, midi=60, lyric="[a]"), dict(q=4, dur=2, midi=62, lyric="[o]")]
+    a, b = score.build(notes, "la", c).syllables
+    assert (a.end, b.notes[0][0], b.end) == (4, 4.5, 6.5)
+
+
+def test_the_pitch_does_not_jump_where_a_slurred_note_begins():
+    note = np.repeat([0, 57, 55, 0], [10, 60, 60, 10])
+    pitch = np.interp(np.arange(140), [10, 62, 78, 130], [57, 57, 55, 55])  # a slide of 0.2 seconds, half way at 70
+    off = np.where(note > 0, pitch - note, 0)
+    first = np.array([0, 10, 70, 130])
+    out = note + sing._steady(sing._smooth(off, note), first, note, 0.75)
+    assert np.abs(np.diff(out[10:130])).max() < 0.2  # as steep as the slide itself
+
+
+def test_a_step_in_one_frame_is_seen_among_the_joints():
+    ph = np.repeat([phones.ID[p] for p in ("SP", "a", "SP")], [60, 160, 60])
+    note = np.repeat([0, 57, 55, 0], [60, 80, 80, 60])
+    level = np.full(280, -20.0)
+
+    def step(pitch):
+        got = odd.joints(ph, note, 440 * 2 ** ((pitch - 69) / 12), level, level - 20)
+        return dict((kind, v[0]) for kind, _, v in got)["slurred note"]
+
+    assert step(np.where(np.arange(280) < 140, 57.0, 55.0)) == pytest.approx(2)
+    assert step(np.interp(np.arange(280), [132, 148], [57, 55])) == pytest.approx(0.125, abs=0.01)
+
+
+def test_a_picture_is_nearest_to_itself():
+    t = np.arange(SR) / SR
+    x = np.random.default_rng(0).normal(0, 0.05, SR) + 0.2 * np.sin(2 * np.pi * 220 * t) * (t > 0.5)
+    c = dict(ph=["SP", "s", "a"], t0=[0.0, 0.35, 0.5], n=86, word=[-1, 0, 0], pitch=[0, 57, 57])
+    (s, a) = odd.sounds(x, c)
+    assert s[:3] == ("s", "after a rest before a vowel", 57) and a[0] == "a"
+    assert odd.apart([s[4]], [s[4], s[4] + 3])[0] == pytest.approx([0, 3], abs=1e-3)
+
+
+@pytest.mark.skipif(not (MODELS / "time2.pt").exists(), reason="no trained timing model here")
+def test_a_long_note_leaves_more_time_to_breathe():
+    model, singers = timing.load("time2")
+
+    def pauses(last):
+        line = [dict(q=0, dur=1, midi=57, lyric="[o]"), dict(q=1, dur=last, midi=55, lyric="[a]", breath=True),
+                dict(q=1 + last, dur=2, midi=57, lyric="[l a]")]
+        out = []
+        for seed in range(12):
+            rec = sing.plan(score.build(line, "it", score.Clock([(0, 60)])), model, singers, sing.Style(
+                voice={"IT-Bass-1": 1.0}, seed=seed), lead=0.9)
+            k, t = max(i for i, q in enumerate(rec["ph"]) if q == phones.BREATH), rec["t0"]
+            assert rec["ph"][k + 1] == phones.SIL  # before the voice begins, a singer is still for a moment
+            out.append((t[k + 2] - t[rec["ph"].index("a") + 1], t[k + 2] - t[k + 1]))
+        return np.array(out).T
+
+    (short, still), (long, longer) = pauses(0.6), pauses(3)
+    assert 0.19 < np.median(short) < 0.32 and 0.45 < np.median(long) < 0.75 and long.std() > 0.02
+    assert 0.03 < np.median(still) < 0.08 < np.median(longer) < 0.17
+
+
+@pytest.mark.skipif(not (MODELS / "time2.pt").exists(), reason="no trained timing model here")
+def test_the_performer_is_told_only_what_recordings_say():
+    model, singers = timing.load("time2")
+    line = [dict(q=0, dur=1, midi=57, lyric="[l a]", join=True), dict(q=1, dur=4, midi=55, lyric="[n o]"),
+            dict(q=5, dur=1, midi=55, lyric="[m e]"), dict(q=6, dur=1, midi=55, lyric="[s i]")]
+    song = score.build(line, "it", score.Clock([(0, 90)]))
+    rec = sing.plan(song, model, singers, sing.Style(voice={"IT-Bass-1": 1.0}), lead=0.9)
+    words = {}
+    for w, q, t in zip(rec["word"], rec["pitch"], rec["tech"]):
+        words.setdefault(w, (set(), set()))
+        words[w][0].add(q), words[w][1].add(t)
+    assert all(t == {32 * (len(q) > 1)} for q, t in words.values()) and any(len(q) > 1 for q, _ in words.values())
+    told = []
+
+    def curves(b, **_):
+        told.append(b)
+        return (torch.zeros(4, b["ph"].shape[1]),) * 3
+
+    one = sing.Singer.__new__(sing.Singer)
+    one.dev, one.voice, one.pmeta, one.habits = "cpu", None, dict(singers=["IT-Bass-1"]), perform.SINGERS
+    one.perf = SimpleNamespace(sing=curves, ctx=SimpleNamespace(singer=SimpleNamespace(weight=torch.zeros(2, 8))))
+    one.performance(song, rec | dict(lead=0.9), sing.Style(voice={"IT-Bass-1": 1.0}))
+    b = told[-1]
+    long = b["n_since"] + b["n_until"] + 1 >= perform.STEADY
+    assert b["know_tech"].item() == 0  # nobody knows what the singer would do
+    assert (b["n_vib"][~long] == -1).all() and (b["n_vib"][long & (b["note"] > 0)] > 0).all()
+    assert b["n_vib"].max() <= 1.6  # wider than in the recordings, it would not know what to do
+
+
+def test_fit_sets_singers_apart_and_leaves_nobody_alone():
+    torch.manual_seed(0)
+    net = voice.Voice(voice.Shape(2, dim=64, heads=2, enc=1, dec=1)).eval()
+    torch.nn.init.normal_(net.head.weight, std=0.1)
+    n = 32
+    b = dict(ph=torch.full((1, n), phones.ID["a"]), ph_prev=torch.full((1, n), phones.ID["a"]),
+             ph_next=torch.full((1, n), phones.ID["a"]), since=torch.ones(1, n), until=torch.ones(1, n),
+             clear=torch.zeros(1, n).long(), f0=torch.full((1, n), 220.0), loud=torch.full((1, n), -20.0),
+             noise=torch.full((1, n), -40.0), tech=torch.zeros(1, n).long(), lang=torch.zeros(1, n).long(),
+             bel=torch.ones(1, n).long(), shift=torch.zeros(1))
+
+    def sung(who: int, **k) -> torch.Tensor:
+        return net.paint(b | dict(singer=torch.full((1, n), who)), steps=2, size=n, lap=8, **k)
+
+    first, second, nobody = (sung(k) for k in range(3))
+    assert torch.allclose(sung(0, fit=0.0), first)
+    assert torch.allclose(sung(2, fit=1.0), nobody, atol=1e-4)
+    apart = (sung(0, fit=1.0) - sung(1, fit=1.0)).square().mean()
+    assert apart > 1.5 * (first - second).square().mean()
+    # a lent accent: what is pressed is the singer of the voice, not the one who lends the accent
+    lent = dict(singer=torch.zeros(1, n).long(), timbre=net.ctx.singer(torch.ones(1, 1).long()))
+    plain = net.paint(b | lent, steps=2, size=n, lap=8)
+    more = net.paint(b | lent, steps=2, size=n, lap=8, fit=1.0)
+    towards = net.paint(b | dict(singer=torch.ones(1, n).long()), steps=2, size=n, lap=8) - nobody
+    assert ((more - plain) * towards).sum() > 0

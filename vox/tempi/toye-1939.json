@@ -1,0 +1,18 @@
+{
+  "about": "Geoffrey Toye, film of 1939, The Mikado (the passages kept in the film)",
+  "habits": {
+    "whole": {"crest": 0.3, "start": -2.9, "end": 3.0},
+    "section": {"crest": 0.3, "start": 0.3, "end": 0.5},
+    "phrase": {"crest": 0.7, "start": 1.4, "end": 2.3},
+    "half": {"crest": 0.4, "start": 1.4, "end": 0.7},
+    "ritard": {"to": 1.0, "beats": 7.0, "shape": 3.7, "marked": 0.9},
+    "hold": {"before": 0.54, "seconds": 0.75},
+    "breath": {"seconds": 0.0, "back": 0.0},
+    "weight": {"long": 3.8, "high": 0.8, "leap": -0.5, "busy": -3.6},
+    "lilt": {"2": [0.4, -0.4], "3": [-0.6, -0.8, 1.4], "4": [2.1, -0.5, -0.8, -0.8]},
+    "inside": {"dotted": 0.0, "pairs": 0.0, "triple": 0.0},
+    "wander": {"size": 9.0, "beats": 3.0, "loose": 7.0},
+    "pace": {"faster": 5.3, "contrast": 0.96}
+  },
+  "measured": {"explained_beats": 0.099, "explained_bars": 0.119, "pieces": 21, "beats": 2994}
+}

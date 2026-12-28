@@ -3,6 +3,9 @@
 A sound keeps one symbol wherever it occurs, so an [r] learnt from Italian and Spanish singers is
 available to a German one. Each symbol also has a feature vector (place, manner, height, ...); the
 model sees both, so a rare or unseen symbol falls back on what it is made of.
+
+A stop or an affricate is two sounds in time: the mouth is shut, k|, and lets go, k. Scores write k; states()
+gives both halves, and the labels of the recordings have them too.
 """
 
 from __future__ import annotations
@@ -17,7 +20,7 @@ PLACES = (
 MANNERS = "stop affricate fricative nasal lateral trill tap approximant".split()
 MODS = "voiced aspirated palatalized labialized tense unreleased syllabic velarized devoiced".split()
 VOWEL = "height back round nasalized rhotic reduced height2 back2 round2 glide".split()
-FEATURES = ["silence", "breath", "consonant", "vowel", *PLACES, *MANNERS, *MODS, *VOWEL]
+FEATURES = ["silence", "breath", "consonant", "vowel", *PLACES, *MANNERS, *MODS, *VOWEL, "shut"]
 _IDX = {f: i for i, f in enumerate(FEATURES)}
 
 # symbol: (place, manner, modifiers)
@@ -81,7 +84,7 @@ _VOW: dict[str, tuple[float, float, float, str]] = {
     "ɛ": (.67, 0, 0, ""), "œ": (.67, 0, 1, ""), "ʌ": (.67, .9, 0, ""), "ɔ": (.67, 1, 1, ""),
     "ɝ": (.5, .5, 0, "rhotic"), "æ": (.85, 0, 0, ""), "ɐ": (.85, .5, 0, "reduced"),
     "a": (1, .3, 0, ""), "ɑ": (1, 1, 0, ""), "ɑ̃": (1, 1, 0, "nasalized"),
-    "ɔ̃": (.67, 1, 1, "nasalized"), "ɛ̃": (.67, 0, 0, "nasalized"),
+    "ɔ̃": (.67, 1, 1, "nasalized"), "ɛ̃": (.67, 0, 0, "nasalized"), "œ̃": (.85, .4, 1, "nasalized"),
     "i̥": (0, 0, 0, "devoiced"), "ɨ̥": (0, .5, 0, "devoiced"), "ɯ̥": (0, 1, 0, "devoiced"),
 }
 # one labelled sound that moves between two vowels
@@ -98,7 +101,10 @@ _FINALS = {
 
 def _vector(symbol: str) -> list[float]:
     v = [0.0] * len(FEATURES)
-    if symbol == SIL:
+    if symbol[-1] == "|":
+        v = _vector(symbol[:-1])
+        v[_IDX["affricate"]], v[_IDX["stop"]], v[_IDX["shut"]] = 0, 1, 1
+    elif symbol == SIL:
         v[_IDX["silence"]] = 1
     elif symbol == BREATH:
         v[_IDX["breath"]] = 1
@@ -129,11 +135,24 @@ def _nfc(s: str) -> str:
 
 
 _CONS, _VOW = ({_nfc(k): v for k, v in d.items()} for d in (_CONS, _VOW))
-SYMBOLS = [SIL, BREATH, *_CONS, *_VOW, *_DIPH, *(f"zh:{f}" for f in _FINALS)]
+SHUT = {s: s + "|" for s, (_, manner, mods) in _CONS.items()
+        if manner in ("stop", "affricate") and "unreleased" not in mods and s != "ʔ"}
+SYMBOLS = [SIL, BREATH, *_CONS, *_VOW, *_DIPH, *(f"zh:{f}" for f in _FINALS), *SHUT.values()]
 ID = {s: i for i, s in enumerate(SYMBOLS)}
 VECTORS = [_vector(s) for s in SYMBOLS]
 VOWELS = {s for s in SYMBOLS if s in _VOW or s in _DIPH or s.startswith("zh:")}
 SYLLABIC = VOWELS | {"n̩", "m̩"}
+
+
+def states(ph: list[str]) -> list[str]:
+    """Stops and affricates in their two halves."""
+    return [q for p in ph for q in ((SHUT[p], p) if p in SHUT else (p,))]
+
+
+def spoken(ph: list[str]) -> list[str]:
+    """The other way: without the closures."""
+    return [p for p in ph if p[-1] != "|"]
+
 
 _ARPA = dict(
     HH="h", W="w", R="ɹ", DH="ð", N="n", TH="θ", D="d", M="m", T="tʰ", S="s", Z="z", V="v", F="f",

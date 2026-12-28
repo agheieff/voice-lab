@@ -1,0 +1,18 @@
+{
+  "about": "Dietrich Fischer-Dieskau and his pianist, 1955, Schubert's Winterreise; beats after the Schubert Winterreise Dataset, CC BY 3.0",
+  "habits": {
+    "whole": {"crest": 0.5, "start": -1.2, "end": 16.0},
+    "section": {"crest": 0.2, "start": -0.3, "end": 3.0},
+    "phrase": {"crest": 0.2, "start": 4.1, "end": 1.2},
+    "half": {"crest": 0.2, "start": 0.4, "end": 0.8},
+    "ritard": {"to": 1.0, "beats": 6.0, "shape": 2.4, "marked": 1.0},
+    "hold": {"before": 0.58, "seconds": 1.66},
+    "breath": {"seconds": 0.0, "back": 0.0},
+    "weight": {"long": -2.2, "high": 0.6, "leap": -0.4, "busy": -6.3},
+    "lilt": {"2": [-2.4, 2.4], "3": [-1.0, -6.3, 7.2], "4": [-1.4, 0.2, -4.0, 5.2]},
+    "inside": {"dotted": -2.6, "pairs": -1.2, "triple": -1.7},
+    "wander": {"size": 11.2, "beats": 8.0, "loose": 16.0},
+    "pace": {"faster": -4.0, "contrast": 0.99}
+  },
+  "measured": {"explained_beats": 0.196, "explained_bars": 0.261, "pieces": 24, "beats": 3119}
+}

@@ -30,7 +30,7 @@ from .audio import FPS, MELS, NFFT, WINDOWS, mel
 from .data import LANGS, Timeline
 from .nets import Block
 from .pack import write_labels
-from .paths import MODELS
+from .paths import MODELS, need
 
 SIZE = 768
 # sounds the labels of a language do not tell apart; the recording decides
@@ -65,7 +65,7 @@ def train(sets: list[str], steps: int = 4500, lr: float = 8e-4, more: bool = Fal
     may = torch.stack((one, some)).cuda()
     net = Aligner().cuda()
     if more:
-        net.load_state_dict(torch.load(MODELS / "aligner.pt", weights_only=True)["net"])
+        net.load_state_dict(torch.load(need(MODELS / "aligner.pt", "train"), weights_only=True)["net"])
     for blk in net.blocks:
         blk.compile()
     opt = torch.optim.AdamW(net.parameters(), lr, betas=(0.9, 0.98), weight_decay=0.05, fused=True)
@@ -225,7 +225,7 @@ def lay(job: tuple) -> tuple[np.ndarray, list[str]]:
 
 
 def _aligner() -> tuple[Aligner, set[str]]:
-    d = torch.load(MODELS / "aligner.pt", weights_only=True)
+    d = torch.load(need(MODELS / "aligner.pt", "train"), weights_only=True)
     net = Aligner().cuda().eval()
     net.load_state_dict(d["net"])
     return net, set(d["held"])

@@ -7,26 +7,33 @@ lyric in square brackets gives the sounds themselves, [k o r], and then every sy
 them. Breath marks and rests are breaths; where they are too far apart, breaths are chosen, after
 punctuation if possible. The first voice of the part is read, and repeats are not unrolled. --list names
 the singers and the range in which each sang 96 % of the time, as MIDI pitches.
+
+--like RECORDING borrows voice and manner from a recording of somebody alone, a few seconds up to a minute; what is
+sung there, if you give it with --like-words and --like-lang, makes it a little better.
+
+--rubato is how freely the voice moves against the beat, --sway how much the beat itself gives and takes with the
+phrases: 0 is a machine, about 0.4 a sober singer, 1 as free as singers get. --timing FILE.json puts a performer's
+habits of tempo, or a plan of the piece, bar by bar, in the place of both; FILE.json:0.5 is half of it. The files in
+vox/tempi were read from recordings; TEMPO.md has all that such a file can say.
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import re
 from pathlib import Path
 
 import numpy as np
 
-from . import phones, room, score, sing
+from . import phones, room, rubato, score, sing, tempo
 from .audio import SR, save
 from .data import LANGS
-
-RANGES: dict[str, list[int]] = json.loads((Path(__file__).parent / "ranges.json").read_text("utf-8"))
+from .perform import SINGERS
 
 
 def song(path: Path, lang: str, part: str | None = None, verse: str = "1", transpose: int = 0,
-         tempo: float | None = None, hard_c: bool = False) -> tuple[score.Song, dict]:
+         bpm: float | None = None, hard_c: bool = False, sway: float = 0.0, timing: dict | None = None,
+         seed: int = 0) -> tuple[score.Song, dict]:
     if part is None:  # the first part that has words
         part = next((p.get("id") for p in score.read(path).findall("part") if p.find(".//lyric") is not None), None)
     notes, info = score.musicxml(path, part, verse) if part else ([], {})
@@ -46,10 +53,14 @@ def song(path: Path, lang: str, part: str | None = None, verse: str = "1", trans
     tempi = info["tempi"] or [(0.0, 72.0)]
     if tempi[0][0] > 0:
         tempi = [(0.0, tempi[0][1]), *tempi]
-    if tempo:
-        tempi = [(q, t * tempo / tempi[0][1]) for q, t in tempi]
+    if bpm:
+        tempi = [(q, t * bpm / tempi[0][1]) for q, t in tempi]
     clock = score.Clock(tempi)
     score.breathe([n for n in notes if not n.get("rest")], clock)
+    if timing:
+        clock, notes = tempo.played(tempo.scored(notes, info, tempi), notes, timing, seed=seed)
+    elif sway:
+        clock = score.Clock(tempi, sway=rubato.sway(rubato.phrases(notes), sway))
     return score.build(notes, lang, clock, transpose, hard_c), info
 
 
@@ -61,30 +72,39 @@ def main() -> None:
     a.add_argument("--lang", default="la", choices=LANGS, help="ja, ko and zh need sounds in brackets")
     a.add_argument("--part")
     a.add_argument("--verse", default="1")
-    a.add_argument("--singer", nargs="+", default=["IT-Bass-1"])
+    a.add_argument("--singer", nargs="+", default=[])
+    a.add_argument("--like", type=Path, help="a recording whose voice and manner to borrow")
+    a.add_argument("--like-words", default="", help="what is sung there")
+    a.add_argument("--like-lang", default="", choices=("", *LANGS))
+    a.add_argument("--clean", action="store_true", help="that voice, but as if recorded in a dry studio")
     a.add_argument("--manner", default="", help="whose way of singing, if not the singer's own")
     a.add_argument("--accent", default="", help="whose pronunciation, for a language the singer never sang")
     a.add_argument("--transpose", type=int, default=0)
     a.add_argument("--tempo", type=float, help="quarter notes a minute at the beginning")
     a.add_argument("--hard-c", action="store_true", help="Latin c is always k")
     a.add_argument("--pop", action="store_true", help="plain instead of classical singing")
-    a.add_argument("--tech", type=int, default=sing.Style.tech, help="16 with vibrato, 0 straight")
+    a.add_argument("--tech", type=int, default=sing.Style.tech, help="4 is breathy; -1 leaves it to the singer")
     a.add_argument("--body", type=float, default=0.0)
     a.add_argument("--vibrato", type=float)
-    a.add_argument("--life", type=float, default=0.9)
+    a.add_argument("--rubato", type=float, default=sing.Style.rubato)
+    a.add_argument("--sway", type=float, default=0.3)
+    a.add_argument("--timing", default="", help="habits of tempo or a plan of the piece: FILE.json[:AMOUNT]")
+    a.add_argument("--diction", type=float, default=sing.Style.diction, help="0 the weakest consonants, 1 the plainest")
+    a.add_argument("--life", type=float, default=sing.Style.life)
     a.add_argument("--push", type=float, default=sing.Style.push)
+    a.add_argument("--fit", type=float, default=sing.Style.fit, help="1 sets singers twice as far apart")
     a.add_argument("--takes", type=int, default=sing.Style.takes, help="performances to choose from")
     a.add_argument("--tries", type=int, default=1, help="renderings to choose from")
     a.add_argument("--seed", type=int, default=0)
     a.add_argument("--dry", action="store_true", help="without a room")
-    a.add_argument("--voice", default="voice1")
-    a.add_argument("--perf", default="perf1")
-    a.add_argument("--time", default="time1")
+    a.add_argument("--voice", default="voice2")
+    a.add_argument("--perf", default="perf2")
+    a.add_argument("--time", default="time2")
     a.add_argument("--device", default="cpu")
-    a.add_argument("--steps", type=int, default=24)
+    a.add_argument("--steps", type=int, default=8)
     o = a.parse_args()
     if o.list:
-        print("\n".join(f"{k:13s} {a}–{b}" for k, (a, b) in RANGES.items()))
+        print("\n".join(f"{k:13s} {a}–{b}" for k, (a, b, _) in SINGERS.items()))
         print("VS-f1 to VS-f9, VS-m1 to VS-m11: VocalSet, mostly exercises; choose a --manner from the list above")
         return
     if not o.out:
@@ -93,7 +113,8 @@ def main() -> None:
         from . import polite
         polite.claim()
     try:
-        s, _ = song(o.score, o.lang, o.part, o.verse, o.transpose, o.tempo, o.hard_c)
+        timing = tempo.asked(o.timing) if o.timing else {}
+        s, _ = song(o.score, o.lang, o.part, o.verse, o.transpose, o.tempo, o.hard_c, o.sway, timing, o.seed)
     except (KeyError, ValueError) as e:
         raise SystemExit(e.args[0]) from None
     except OSError as e:
@@ -102,16 +123,23 @@ def main() -> None:
         raise SystemExit(f"{o.score} is not MusicXML: {e}") from None
     pitch = [m for y in s.syllables for _, m in y.notes]
     print(f"{len(s.syllables)} syllables, {s.length:.0f} s, MIDI {min(pitch)}–{max(pitch)}")
-    mix = {k: float(w or 1) for k, _, w in (x.partition(":") for x in " ".join(o.singer).split())}
-    for k in mix:
-        if k in RANGES and (min(pitch) < RANGES[k][0] or max(pitch) > RANGES[k][1]):
-            print(f"some notes lie outside the range of {k}, {RANGES[k][0]}–{RANGES[k][1]}: words blur there")
+    names = o.singer or ([] if o.like else ["IT-Bass-1"])
+    mix = {k: float(w or 1) for k, _, w in (x.partition(":") for x in " ".join(names).split())}
     st = sing.Style(voice=mix, manner=o.manner, accent=o.accent, bel=int(not o.pop), tech=o.tech, body=o.body,
-                    vibrato=o.vibrato, life=o.life, push=o.push, takes=o.takes, tries=o.tries, seed=o.seed)
+                    vibrato=o.vibrato, life=o.life, push=o.push, fit=o.fit, takes=o.takes, tries=o.tries,
+                    seed=o.seed, diction=o.diction, clean=o.clean, **(dict(rubato=o.rubato) | tempo.soloist(timing)))
     singer = sing.Singer(o.voice, o.perf, o.time, o.device)
     if strange := [k for k in (*mix, o.manner, o.accent) if k and k not in singer.meta["singers"]]:
         raise SystemExit(f"no singer {strange[0]}; --list names them")
-    y, _ = singer.sing(s, st, steps=o.steps)
+    for k in mix:
+        low, high, _ = singer.habits.get(k, (0, 127, None))
+        if min(pitch) < low or max(pitch) > high:
+            print(f"some notes lie outside the range of {k}, {low}–{high}: words blur there")
+    like = None
+    if o.like:
+        from . import example
+        like = example.listen(o.like, o.like_lang, o.like_words, o.device)
+    y, _ = singer.sing(s, st, steps=o.steps, like=like)
     if o.dry:
         save(o.out, y / max(1e-9, np.abs(y).max()) * 0.8, SR)
     else:

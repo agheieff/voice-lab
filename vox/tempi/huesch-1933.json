@@ -1,0 +1,18 @@
+{
+  "about": "Gerhard Hüsch and his pianist, 1933, Schubert's Winterreise; beats after the Schubert Winterreise Dataset, CC BY 3.0",
+  "habits": {
+    "whole": {"crest": 0.6, "start": -6.4, "end": 15.0},
+    "section": {"crest": 0.8, "start": -3.1, "end": -0.5},
+    "phrase": {"crest": 0.2, "start": 3.3, "end": 0.6},
+    "half": {"crest": 0.8, "start": 0.6, "end": 0.8},
+    "ritard": {"to": 1.0, "beats": 6.0, "shape": 2.4, "marked": 1.0},
+    "hold": {"before": 0.67, "seconds": 0.99},
+    "breath": {"seconds": 0.0, "back": 0.0},
+    "weight": {"long": -4.5, "high": 1.4, "leap": -0.2, "busy": -6.0},
+    "lilt": {"2": [-1.6, 1.6], "3": [-0.3, -5.7, 6.0], "4": [-1.7, 0.6, -3.8, 4.9]},
+    "inside": {"dotted": -1.4, "pairs": -0.0, "triple": -2.8},
+    "wander": {"size": 12.2, "beats": 6.0, "loose": 26.0},
+    "pace": {"faster": 3.2, "contrast": 0.98}
+  },
+  "measured": {"explained_beats": 0.117, "explained_bars": 0.172, "pieces": 24, "beats": 3090}
+}

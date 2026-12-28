@@ -1,0 +1,18 @@
+{
+  "about": "Isidore Godfrey, Decca 1957, The Mikado",
+  "habits": {
+    "whole": {"crest": 0.8, "start": -4.4, "end": 8.6},
+    "section": {"crest": 0.8, "start": 0.2, "end": 0.4},
+    "phrase": {"crest": 0.2, "start": 0.7, "end": 0.5},
+    "half": {"crest": 0.2, "start": 1.9, "end": -0.1},
+    "ritard": {"to": 1.0, "beats": 7.0, "shape": 3.7, "marked": 0.65},
+    "hold": {"before": 0.52, "seconds": 1.85},
+    "breath": {"seconds": 0.0, "back": 0.0},
+    "weight": {"long": 4.7, "high": 1.1, "leap": -0.2, "busy": -3.2},
+    "lilt": {"2": [-0.0, 0.0], "3": [-0.1, -1.2, 1.4], "4": [0.1, 0.1, -1.0, 0.8]},
+    "inside": {"dotted": 0.0, "pairs": 0.0, "triple": 0.0},
+    "wander": {"size": 7.8, "beats": 4.0, "loose": 17.0},
+    "pace": {"faster": -0.3, "contrast": 0.96}
+  },
+  "measured": {"explained_beats": 0.065, "explained_bars": 0.256, "pieces": 26, "beats": 5848}
+}

@@ -1,0 +1,18 @@
+{
+  "about": "Malcolm Sargent, EMI 1957, The Mikado",
+  "habits": {
+    "whole": {"crest": 0.8, "start": -2.7, "end": -0.1},
+    "section": {"crest": 0.8, "start": 0.2, "end": 0.9},
+    "phrase": {"crest": 0.2, "start": 1.3, "end": -0.2},
+    "half": {"crest": 0.3, "start": 2.1, "end": 0.2},
+    "ritard": {"to": 0.95, "beats": 3.0, "shape": 1.0, "marked": 0.65},
+    "hold": {"before": 0.57, "seconds": 1.43},
+    "breath": {"seconds": 0.0, "back": 0.0},
+    "weight": {"long": 2.9, "high": 0.7, "leap": -1.0, "busy": -3.6},
+    "lilt": {"2": [0.1, -0.1], "3": [0.1, -1.4, 1.4], "4": [0.6, 0.2, -1.3, 0.6]},
+    "inside": {"dotted": 0.0, "pairs": 0.0, "triple": 0.0},
+    "wander": {"size": 7.6, "beats": 3.0, "loose": 17.0},
+    "pace": {"faster": -6.8, "contrast": 1.03}
+  },
+  "measured": {"explained_beats": 0.057, "explained_bars": 0.21, "pieces": 26, "beats": 5943}
+}

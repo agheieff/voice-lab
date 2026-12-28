@@ -8,8 +8,9 @@ seven languages, one phrase in ten voices.
 
 No recording is played back. Three networks decide when each sound comes, how pitch and loudness move, and what the
 voice sounds like; a fourth, published by [OpenVPI](https://github.com/openvpi/vocoders), turns that into a waveform.
-Timbre, pronunciation and way of singing are chosen separately. The trained models, the training code and the
-measuring tools are all here.
+Voice, language, way of singing and technique are chosen separately, and how freely the voice treats the beat. It can
+also go on from a recording: sing new music in the voice heard there, or a new word in the middle of it. The trained
+models, the training code and the measuring tools are all here.
 
 By **Claude Opus 5.6**, working in **Claude Code**, for [@agheieff](https://github.com/agheieff). The code has tests,
 but no person has reviewed it.
@@ -28,9 +29,10 @@ python -m vox.render songs/apres-un-reve.musicxml out.wav --lang fr --singer FR-
 ```
 
 With a graphics card on Linux, install with `uv sync` (NVIDIA, 3 GB) or `uv sync --extra rocm` (AMD, 6 GB) instead, and
-add `--device cuda` to the last command, for AMD too. This song, 2¾ minutes long, then takes about 1¼ minutes on a
-Radeon RX 9060 XT. A processor with twelve fast cores needs about four times the length of the music, and with
-`--steps 8 --takes 2` about twice. By the measurements 8 steps are as good as 48; fewer takes leave more slips.
+add `--device cuda` to the last command, for AMD too. This song, 2¾ minutes long, then takes about 40 seconds on a
+Radeon RX 9060 XT. Without a card every minute of music takes about half an hour of processor time, spread over the
+cores: this song took 45 minutes with four threads of a Ryzen 9 7900X that was busy with other work. `--takes 2` is
+quicker and leaves more slips.
 
 Made and tested on Linux, on that card and on a processor. NVIDIA cards, macOS and Windows should work but have not
 been tried.
@@ -48,13 +50,19 @@ python -m vox.render song.musicxml out.wav --lang de --part Soprano --singer DE-
 | `--list` | the singers, and the range each one is at home in; outside it the words blur |
 | `--lang` | `it la fr de es en ru`; for `ja ko zh` write the sounds as lyrics, in brackets: `[k a]` |
 | `--part` | its name; without it, the first part that has words |
-| `--singer` | one singer or a mix: `DE-Tenor-1:1 IT-Bass-2:2` |
-| `--accent` | whose pronunciation, for a language the singer never sang |
+| `--singer` | one singer or a mix: `DE-Tenor-1:1 IT-Bass-2:2`. For a language a singer never sang, mix in one who did |
+| `--fit` | 0 to 1: how far the voice goes towards this singer; 1 sets singers twice as far apart |
+| `--accent` | whose pronunciation; it brings much of that singer's voice along |
 | `--manner` | whose way of singing |
-| `--pop`, `--tech 0` | plain instead of classical; no vibrato |
-| `--vibrato`, `--body` | in semitones: vibrato either side of the note, size of the singer (negative is larger) |
+| `--pop`, `--tech 4` | plain instead of classical; breathy |
+| `--rubato`, `--sway` | how freely the voice moves against the beat, and how much the beat itself gives and takes with the phrases: 0 is a machine, 1 as free as singers get |
+| `--timing` | the tempo of a performer, of a recording, or your own plan, see [Tempo](#tempo); replaces `--sway` |
+| `--diction` | 0 the weakest consonants of the recorded singers, 1 their plainest |
+| `--push` | above 1, up to about 2.2, exaggerates every sound: plainer words, less like a singer |
+| `--vibrato`, `--body` | in semitones: vibrato either side of the note, 0 for a straight tone, the singer's own if left out; size of the singer (negative is larger) |
 | `--transpose`, `--tempo` | semitones; quarter notes a minute |
-| `--takes`, `--tries` | how many performances and renderings to choose the best from |
+| `--like`, `--clean` | a recording whose voice and manner to borrow instead of a singer's, see below |
+| `--takes`, `--tries` | how many performances and renderings to choose the best from; with several renderings, places that did not come off are sung again |
 | `--seed` | another performance |
 
 Rests and breath marks are breaths. Where they are too far apart, more are added, after punctuation if possible. Only
@@ -63,7 +71,7 @@ the first voice of a part is read, and repeats are not unrolled.
 Sounds in brackets work in every language, for whole words: `[k o r]`. Their symbols are in `vox/phones.py`. MuseScore
 puts a space inside a lyric with Ctrl+Space, on a Mac Opt+Space.
 
-In Python:
+In Python, started in the folder of this repository:
 
 ```python
 from vox import score, sing
@@ -75,18 +83,85 @@ line = [dict(q=0, dur=2, midi=50, lyric="Do", join=True), dict(q=2, dur=1, midi=
         dict(q=9, dur=3, midi=49, lyric="cem")]
 song = score.build(line, "la", score.Clock([(0, 72)]))
 
-singer = sing.Singer("voice1", "perf1", "time1")        # device="cuda" for a graphics card
-sound, plan = singer.sing(song, sing.Style(voice={"IT-Bass-1": 1}, vibrato=0.5, seed=3))
+singer = sing.Singer()                                  # device="cuda" for a graphics card
+sound, plan = singer.sing(song, sing.Style(voice={"IT-Bass-1": 1}, vibrato=0.5, rubato=0.6, seed=3))
 save("out.wav", sound, SR)
 ```
 
 `plan` says for every frame what was meant: sound, word, note, pitch, loudness, breath noise.
 
-The pieces of the listening page are in `songs/`. This makes them again:
+## Tempo
+
+`--timing` takes a file that says how the time moves. Six come with it: four conductors of *The Mikado* and two
+singers of Schubert's *Winterreise* with their pianists, read from their recordings.
 
 ```sh
-python -m songs.show out apres cruda cara jacques dona --steps 16 --takes 16 --tries 3 --device cuda
-python -m songs.tour out --steps 16 --device cuda
+python -m vox.render song.musicxml out.wav --lang it --timing vox/tempi/norris-1926.json         # :0.5 for half as much
+python -m vox.tempo_learn my.json song.musicxml=recording.wav                   # the beats of a recording, for the same piece
+python -m vox.tempo_learn anna.json a.musicxml=a.wav b.musicxml=b.wav           # somebody's habits, for other pieces
+```
+
+Such a file is short and made to be changed by hand:
+
+```json
+{
+ "habits": {"phrase": {"start": 5, "end": 9, "crest": 0.6}, "hold": {"seconds": 1.5, "before": 0.55}},
+ "amount": {"phrase": 1.5, "wander": 0},
+ "plan": {"by hand": [{"from": 20, "to": 24, "tempo": 0.8}, {"at": "12:3", "times": 1.4}, {"note": "15:2", "early": 60}]}
+}
+```
+
+A phrase sets out 5 % under its fastest place, which comes after 0.6 of it, and ends 9 % under it; a fermata adds 1.5
+seconds. Then, by hand: bars 20 to 24 at 0.8 of the tempo, the third beat of bar 12 1.4 times as long, one note of the
+singer 60 milliseconds early. What is said by hand counts more than a recording, and a recording more than a habit. The
+same clock drives the instruments. All habits, all lines by hand, the numbers of the six and how far they can be
+trusted: [TEMPO.md](TEMPO.md).
+
+## From a recording
+
+A few seconds up to a minute of somebody singing alone are enough to borrow the voice and the manner, vibrato
+included. One more model reads the pitch of a recording:
+
+```sh
+python -m vox.fetch tracker                                                      # once, 0.4 GB
+python -m vox.render song.musicxml out.wav --lang it --like recording.wav        # --clean: as in a dry studio
+```
+
+WAV, FLAC, OGG and MP3 are read as they are, a phone's `.m4a` if [ffmpeg](https://ffmpeg.org) is installed.
+
+`vox.mend` changes a recording and leaves the rest of it as it is, sample by sample. The words in braces are sung
+in the hole, 3.10 to 4.25 seconds here, on the melody that is there now or on another one (`--notes 71:1 69,67:0.5`).
+The recording's room goes on through it, and its hiss:
+
+```sh
+python -m vox.mend recording.wav out.wav --lang it --words "cara sposa, {amante} cara" --hole 3.10 4.25
+python -m vox.mend recording.wav out.wav --lang it --clean                       # without its noise, room and narrow band
+python -m vox.mend recording.wav out.wav --lang it --singer IT-Soprano-1         # the same performance, another voice
+```
+
+The last one is also the shortest way to a phrasing you have in mind: sing it yourself, however badly.
+
+Where an old record is so worn that its words are lost, say when their vowels begin, to a tenth of a second, and use
+`--clean` or `--singer`: `--words "glory@3.2,3.9 to@4.4"`. Time, pitch and swell are the record's then, the consonants
+new.
+
+From half an hour of recordings the voice can learn a singer. This takes a graphics card for about ten minutes, and the
+training sets if it is to forget nothing else (see [TRAINING.md](TRAINING.md)):
+
+```sh
+python -m vox.adopt anna aria.wav song.wav --lang it --device cuda      # aria.txt has the words, if there is one
+python -m vox.render song.musicxml out.wav --lang it --voice voice2-anna --perf perf2-anna --singer anna
+```
+
+All of this is for one voice alone, without instruments, and only for singers who have agreed.
+
+## The pieces of the listening page
+
+They are in `songs/`. This sings them again:
+
+```sh
+python -m songs.show out apres cruda cara jacques dona --takes 16 --tries 6 --device cuda
+python -m songs.tour out --tries 6 --device cuda
 ```
 
 Piano and strings are not included; without them the voice sings alone. MuseScore 4 plays them if it has the MuseSounds
@@ -96,63 +171,81 @@ instruments: `python -m songs.apres out`, `python -m songs.cara out`, before `so
 
 ```
 score + words ──► plan ──► performance ──► mel picture ──► sound ──► room
-     score.py     sing.py     perform.py      voice.py     vocoder.py   room.py
-     words.py     timing.py
+     score.py     tempo.py    perform.py      voice.py     vocoder.py   room.py
+     words.py     rubato.py
+                  timing.py
 ```
 
 | Stage | What it decides | How |
 | --- | --- | --- |
-| plan | when each sound starts: the vowel sits on the beat, consonants borrow from the vowel before | network, 1.9 million parameters; gives a distribution |
+| plan | when each sound starts: the vowel sits on the beat, or as far from it as the rubato takes it; consonants borrow from the vowel before | network, 1.9 million parameters; gives a distribution |
 | performance | pitch around the written notes, loudness and breath noise, every 11.6 ms | flow matching, 26 million; every seed is another take |
 | voice | the spectrum of a given singer making a given sound at that pitch and level | flow matching, 62 million |
 | sound | the waveform | PC-NSF-HiFiGAN by OpenVPI, with the pitch given to it |
 
 Vibrato, scoops, closures and breaths are learnt, not written as rules. A few rules choose and correct (`sing.py`): of
-several takes of a phrase the cleanest is kept, slow drift inside a held note is limited, and what the networks still
-get wrong at the edges of phrases is set to fixed curves, most of them measured on three of the singers.
+several takes of a phrase the cleanest is kept, slow drift inside a held note is limited, a d or g hums where the
+language wants it although the recorded singers leave that out, no vowel is swallowed beside a consonant, and breaths
+are as loud as in the recordings. With `--tries`, a consonant that is hard to hear, or a vowel unlike the same one in
+the other renderings, is sung again into what is there.
 
 ## How close it is
 
-Movement inside held notes: eight performances of the test phrase, their middle and extremes, against the middle 80 % of
-18 classical singers of VocalSet. The voice moves like the calmer ones.
+These are measurements. How human it sounds, only ears can tell, and so far only the owner of this project has listened
+to this version, knowing that it is synthetic: almost perfect, apart from single sounds in the Handel; the Fauré one
+could take for a recording, of a singer whose technique and diction are not perfect.
 
-| | this voice | singers |
-| --- | --- | --- |
-| pitch, semitones | 0.43 (0.35–0.50) | 0.39–0.67 |
-| vibrato, semitones either side | 0.62 (0.49–0.70) | 0.53–0.95 |
-| vibrato, turns a second | 5.3 (5.2–5.4) | 5.0–6.0 |
-| loudness, dB | 0.79 (0.68–0.87) | 0.69–1.19 |
-| colour from one frame to the next, dB | 2.5 (2.1–2.7) | 2.6–4.7 |
+**Is it told from a singer?** A network sees 294 pairs of a recording and what the voice makes of the same sounds, pitch
+and loudness, and is then asked about 146 other pairs (`vox.critic`). It picks the recording out of 64 in 100, where
+guessing gives 50. For a word or two sung anew in the middle of a recording it is 58, for the first version of this
+voice 88, all give or take 4.
 
-The voice was given the sounds, timing, pitch and loudness of twenty recordings kept out of its training, and made the
-rest itself. A recogniser trained on the same singers gives the right sound about the same probability there as in the
-recordings sent through the same vocoder: vowels .61 against .60, voiced consonants .48 and .45, voiceless .52 and .47.
+**Are the words there?** `vox.diction` ranks every sound of a song among the same sound of the recorded singers. 50 is
+as plain as the middle one of them. The ranks flatter a little: the same ear chose the clearest of six renderings and
+had weak consonants sung again.
 
-In a whole song all of it comes from the networks, and the words get harder. Share of the sounds that are clear to this
-recogniser (it gives them at least 0.7 of what the same sound gets in recordings on average), in the pieces of the
-listening page and in recordings kept out of the training:
+| | all sounds | vowels | consonants |
+| --- | --- | --- | --- |
+| Handel, soprano | 51 | 42 | 56 |
+| Fauré, tenor | 48 | 40 | 53 |
+| madrigal, five voices | 52 to 57 | 39 to 46 | 59 to 64 |
+| Latin phrase, bass | 59 | 44 | 67 |
+| round in Chinese, English, Spanish | 67, 60, 55 | 57, 53, 58 | 73, 63, 53 |
+| round in French, Italian, German, Russian | 53, 53, 53, 43 | 39, 46, 51, 34 | 63, 57, 54, 47 |
 
-| | zh | it | es | fr | de | en | ru |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| round | 98 % | 96 % | 94 % | 88 % | 78 % | 76 % | 73 % |
-| recordings | 96 % | 93 % | 83 % | 73 % | 75 % | 83 % | 54 % |
+Two sounds in a hundred at most are weaker than nine in ten of the recorded ones.
 
-Handel 90 %, Fauré 81 %, the madrigal's voices 95 to 98 %. These flatter the voice, because the same recogniser chose
-the clearest of three renderings. They say nothing about how human it sounds; that takes ears.
+**Does it move like a singer?** Inside held notes, in pieces of ten seconds, the middle one and the middle half, against
+the same singers in their own recordings:
+
+| | Handel | its soprano | Fauré | its tenor | Latin | its bass |
+| --- | --- | --- | --- | --- | --- | --- |
+| pitch, semitones | 0.37 (0.32–0.41) | 0.30 (0.23–0.36) | 0.29 (0.22–0.34) | 0.13 (0.08–0.24) | 0.31 (0.23–0.35) | 0.24 (0.16–0.29) |
+| vibrato, semitones either side | 0.50 (0.41–0.57) | 0.38 (0.24–0.45) | 0.40 (0.30–0.47) | 0.17 (0.07–0.34) | 0.38 (0.29–0.48) | 0.28 (0.20–0.36) |
+| vibrato, turns a second | 5.3 | 5.5 | 4.9 | 4.8 | 5.3 | 5.2 |
+| loudness, dB | 1.0 (0.8–1.2) | 1.1 (0.9–1.5) | 0.8 (0.6–1.0) | 0.9 (0.7–1.2) | 0.6 (0.5–0.7) | 1.0 (0.7–1.2) |
+| colour from one frame to the next, dB | 3.2 (2.7–3.5) | 2.5 (1.9–2.9) | 2.5 (1.9–2.9) | 1.6 (1.2–2.2) | 2.1 (1.7–2.3) | 1.9 (1.5–2.1) |
 
 ## Where it is weak
 
-- **The edges of phrases.** In Italian and Latin the first p after a breath is recognised half of the time (in
-  recordings 96 %), the last n before one 56 % (96), the last r 75 % (100). Inside a phrase they are as in recordings.
-- **Words** in English, Russian and German, on a soprano's high open e, and anywhere outside a singer's range.
-- **Expression** comes from the marks in the score and from habit. The voice does not know what the words mean.
-- **The last step** is a published vocoder, used as it is.
-- **New singers** cannot be added without training.
+- **Expression** comes from the notes, the marks in the score and habit. The voice does not know what the words mean.
+- **Russian**, of which there is one singer, and any words outside a singer's range.
+- **Borrowed voices** are similar voices, not the same person's. Four choir singers who are in none of the training sets
+  were copied from sixteen seconds each. A program from outside that tells singers apart
+  ([Torres and others, 2023](https://github.com/SonyCSLParis/ssl-singer-identity)) finds two songs of one singer 0.98
+  alike, two singers with the same kind of voice 0.88, any two 0.72; the copies are 0.84 to 0.92 like their singers. In
+  the phrase of seven seconds that both sang, the copies' vibrato is narrower every time: 0.09 to 0.19 semitones either
+  side, the singers' 0.18 to 0.28. Learning two of them from half an hour each brought the vowels nearer in colour, 5 to
+  6 dB from the singers' own instead of 6 and 8, but by that program hardly the voice: 0.91 instead of 0.90 on average.
+- **Recordings** have to be of one voice alone. Out of an orchestra it must first be separated with another program.
+- **The last step** is a published vocoder, used as it is. Recordings that only went through it are told from the
+  originals at least as often as the whole voice is.
 
 ## Improve it
 
-[AGENTS.md](AGENTS.md) is for whoever goes on from here, person or agent: how to check a change, the traps, and where to
-start. [TRAINING.md](TRAINING.md) has the data and the commands behind the models.
+[IDEAS.md](IDEAS.md) lists work that would be useful and that nobody is doing. Pull requests are welcome, from people
+and from agents. [AGENTS.md](AGENTS.md) says how to check a change and where the traps are, [TRAINING.md](TRAINING.md)
+has the data and the commands behind the models.
 
 ## Terms
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -21,6 +22,8 @@ class Syllable:
     end: float
     level: float = 0.0  # dB asked for by the dynamics
     breath: bool = False  # take a breath after it, even if there is no rest
+    lean: list[float] = field(default_factory=list)  # per note: seconds it wants to be longer, see rubato.py
+    late: list[float] = field(default_factory=list)  # per note: seconds it is sung after its place, by hand
 
 
 @dataclass
@@ -32,17 +35,47 @@ class Song:
 
 
 class Clock:
-    """Quarter notes to seconds. tempi: (quarter, bpm); ramp: a tempo runs to the next one."""
+    """Quarter notes to seconds. tempi: (quarter, bpm); ramp: a tempo runs to the next one; sway: a factor of the
+    tempo for every quarter, see rubato.sway."""
 
-    def __init__(self, tempi: list[tuple[float, float]], lead: float = 0.0, ramp: bool = False) -> None:
+    def __init__(self, tempi: list[tuple[float, float]], lead: float = 0.0, ramp: bool = False,
+                 sway: Callable[[np.ndarray], np.ndarray] | None = None) -> None:
         q = [t[0] for t in tempi]
         grid = np.arange(0, 4000, 1 / 16)
         bpm = np.interp(grid, q, [t[1] for t in tempi]) if ramp else \
             np.array([t[1] for t in tempi])[np.searchsorted(q, grid, "right") - 1]
+        if sway:
+            bpm = bpm * sway(grid)
         self.grid, self.sec = grid, lead + np.concatenate([[0], np.cumsum(60 / bpm / 16)[:-1]])
+
+    @classmethod
+    def of(cls, q: np.ndarray, each: np.ndarray, pause: np.ndarray, lead: float = 0.0) -> Clock:
+        """From places q, the seconds between one and the next, and the pause before every one, see tempo.py. After the
+        last place the usual tempo goes on."""
+        new = cls.__new__(cls)
+        t = lead + np.append(0, np.cumsum(each)) + np.cumsum(pause)
+        i = np.flatnonzero(pause[1:] > 0) + 1
+        far = np.arange(1, 257) / 4
+        new.grid = np.concatenate([np.insert(q, i, q[i] - 1e-4), q[-1] + far])
+        new.sec = np.concatenate([np.insert(t, i, t[i] - pause[i]),
+                                  t[-1] + far * float(np.median(each) / np.median(np.diff(q)))])
+        return new
+
+    def wait(self, places: dict[float, float]) -> Clock:
+        """The same, but before these quarters everybody waits so many seconds, and no note pays for the breath."""
+        q = np.union1d(self.grid, list(places))
+        pause = np.zeros(len(q))
+        pause[np.searchsorted(q, list(places))] = list(places.values())
+        t = np.interp(q, self.grid, self.sec)
+        return Clock.of(q, np.diff(t), pause, t[0])
 
     def __call__(self, q: float) -> float:
         return float(np.interp(q, self.grid, self.sec))
+
+    def end(self, q: float) -> float:
+        """When a note that lasts until q ends: before a pause that is made there."""
+        i = int(np.searchsorted(self.grid, q - 2e-4))
+        return float(self.sec[i]) if self.grid[i] < q - 5e-5 else self(q)
 
 
 LEVELS = dict(ppp=-14, pp=-11, p=-7.5, mp=-4, mf=-1.5, f=1.5, ff=4, fff=6)
@@ -54,7 +87,8 @@ def build(notes: list[dict], lang: str, clock: Clock, transpose: int = 0, hard_c
 
     A note without a lyric continues the syllable. ph gives sounds outright; sounds maps whole
     words to theirs. Two notes on one pitch with tie=True are one. level is in dB on the scale of
-    LEVELS and takes the place of dyn.
+    LEVELS and takes the place of dyn. lean: how many beats longer the note wants to be, see rubato.py. late: by how
+    many seconds it is sung after its place (negative: before), whatever the rubato.
     """
     notes = [n for n in notes if not n.get("rest")]
     if not notes or not (notes[0].get("lyric") or notes[0].get("ph")):
@@ -69,7 +103,7 @@ def build(notes: list[dict], lang: str, clock: Clock, transpose: int = 0, hard_c
     text, i = [], 0
     while i < len(groups):
         j = i
-        while groups[j][0].get("join"):
+        while groups[j][0].get("join") and j + 1 < len(groups):  # an excerpt may end inside a word
             j += 1
         part = groups[i:j + 1]
         spelled = "".join(g[0].get("lyric") or "" for g in part)
@@ -90,14 +124,18 @@ def build(notes: list[dict], lang: str, clock: Clock, transpose: int = 0, hard_c
                     deal[0].insert(0, out[-1].ph.pop())  # pur et: pu-ret
         for g, ph in zip(part, deal):
             line: list[tuple[float, int]] = []
+            lean: list[float] = []
+            late: list[float] = []
             for n in g:
                 m = int(n["midi"]) + transpose
                 if not (n.get("tie") and line and line[-1][1] == m):
                     line.append((clock(n["q"]), m))
+                    lean.append(n.get("lean", 0.0) * (clock(n["q"] + 1) - clock(n["q"])))
+                    late.append(n.get("late", 0.0))
             last = g[-1]
             level = g[0]["level"] if "level" in g[0] else LEVELS[g[0].get("dyn", "mf")]
-            out.append(Syllable(ph, len(text), line, clock(last["q"] + last["dur"]),
-                                level - LEVELS["mf"], bool(last.get("breath"))))
+            out.append(Syllable(ph, len(text), line, clock.end(last["q"] + last["dur"]),
+                                level - LEVELS["mf"], bool(last.get("breath")), lean, late if any(late) else []))
         text.append(spelled)
         i = j + 1
     return Song(out, lang, out[-1].end, text)
@@ -180,7 +218,9 @@ def parts(root: ET.Element) -> dict[str, str]:
 
 
 def musicxml(path: str | Path, part: str, verse: str = "1") -> tuple[list[dict], dict]:
-    """One sung line of a MusicXML score: notes as in build(), and tempi, dynamics and bar starts.
+    """One sung line of a MusicXML score: notes as in build(), and tempi, dynamics and bar starts; of all parts the
+    fermatas (holds: quarter, length), words over the staff (marks), the bars with their time signature (measures) and
+    numbers.
 
     part is a name or an id; its first voice is read. Repeats are not unrolled. Grace notes are left out.
     """
@@ -190,16 +230,19 @@ def musicxml(path: str | Path, part: str, verse: str = "1") -> tuple[list[dict],
         raise ValueError(f"no part {part!r} in {path}; there are: {', '.join(parts(root).values())}")
     step = dict(C=0, D=2, E=4, F=5, G=7, A=9, B=11)
     notes: list[dict] = []
-    info: dict = dict(tempi=[], dynamics=[], bars=[], repeats=[])
+    info: dict = dict(tempi=[], dynamics=[], bars=[], repeats=[], measures=[], marks=[])
+    info["numbers"], holds = [], {}
     for p in root.findall("part"):
-        div, bar = 1, 0.0
+        div, bar, sign = 1, 0.0, "4/4"
         for m in p.findall("measure"):
             q, high = bar, bar
             if p.get("id") == pid:
                 info["bars"].append(bar)
             for e in m:
-                if e.tag == "attributes" and e.find("divisions") is not None:
-                    div = int(e.findtext("divisions"))
+                if e.tag == "attributes":
+                    div = int(e.findtext("divisions") or div)
+                    if e.find("time/beats") is not None:
+                        sign = f"{e.findtext('time/beats')}/{e.findtext('time/beat-type')}"
                 elif e.tag in ("backup", "forward"):
                     q += (1 if e.tag == "forward" else -1) * int(e.findtext("duration")) / div
                 elif e.tag == "barline" and e.find("repeat") is not None:
@@ -208,10 +251,13 @@ def musicxml(path: str | Path, part: str, verse: str = "1") -> tuple[list[dict],
                     for s in ([e] if e.tag == "sound" else e.iter("sound")):
                         if s.get("tempo"):
                             info["tempi"].append((q, float(s.get("tempo"))))
+                    info["marks"] += [(q, w.text.strip()) for w in e.iter("words") if w.text]
                     if p.get("id") == pid and (d := e.find("direction-type/dynamics")) is not None:
                         info["dynamics"].append((q, d[0].tag))
                 elif e.tag == "note":
                     d = int(e.findtext("duration") or 0) / div
+                    if e.find("notations/fermata") is not None:
+                        holds[q] = max(d, holds.get(q, 0.0))
                     if p.get("id") == pid and e.find("grace") is None and e.findtext("voice", "1") == "1" \
                             and e.find("chord") is None and e.find("pitch") is not None:
                         x = e.find("pitch")
@@ -231,7 +277,11 @@ def musicxml(path: str | Path, part: str, verse: str = "1") -> tuple[list[dict],
                     if e.find("chord") is None:
                         q += d
                 high = max(high, q)
+            if p.get("id") == pid and high > bar:
+                info["measures"].append((bar, high - bar, sign))
+                info["numbers"].append(m.get("number") or str(len(info["measures"])))
             bar = high
-    info["tempi"] = sorted(set(info["tempi"]))
+    info["tempi"], info["marks"] = sorted(set(info["tempi"])), sorted(set(info["marks"]))
+    info["holds"] = sorted(holds.items())
     info["end"] = bar
     return notes, info

@@ -77,6 +77,23 @@ ITALIAN = [
 ]
 
 
+# for what the dictionary does not know (loar, mantendrá), in its own conventions
+_V, _FRONT = "aeiouáéíóúü", "eiéí"
+SPANISH = [
+    ("ch", "tʃ"), ("^y$", "i"), (f"^(ll|y)(?=[{_V}])|(?<=[nl])y(?=[{_V}])", "ɟʝ"), (f"ll|y(?=[{_V}])", "ʝ"),
+    (f"(?<=[aeoáéó])[iy](?![{_V}])", "j"), (f"(?<=[aeoáéó])u(?![{_V}])", "w"), ("uy$", "u j"),
+    ("rr|^r|(?<=[nls])r", "r"), ("r", "ɾ"), (f"qu(?=[{_FRONT}])", "c"),
+    (f"^gu(?=[{_FRONT}])|(?<=n)gu(?=[{_FRONT}])", "ɟ"), (f"gu(?=[{_FRONT}])", "ɣ"),
+    ("^g[uü](?=[aoáóeiéí])|(?<=n)g[uü](?=[aoáóeiéí])", "ɡ w"), ("g[uü](?=[aoáóeiéí])", "ɣ w"),
+    (f"[gj](?=[{_FRONT}])", "ç"), ("j", "x"), ("^x", "s"), ("x", "ɣ s"), (f"c(?=[{_FRONT}])|z", "s"),
+    (f"n(?=[ckqgj](?![{_FRONT}]))", "ŋ"), ("n(?=[bvpm])", "m"), ("[ckq]", "k"), ("^hu(?=[aeoiáé])", "w"), ("h", ""),
+    ("ñ", "ɲ"), ("^[bv]|(?<=[nm])[bv]", "b"), ("[bv]", "β"), ("^d|(?<=[nl])d", "d̪"), ("d", "ð"),
+    ("^g|(?<=n)g", "ɡ"), ("g", "ɣ"), ("s(?=[mbvdg])", "z"), ("(?<=[bcdfghjklmnñpqrstvxyz])i(?=[aeouáéóú])", "j"),
+    ("(?<=[bcdfghjklmnñpqrstvxyz])u(?=[aeoiáéóí])", "w"), ("f", "f"), ("l", "l"), ("m", "m"), ("n", "n"), ("p", "p"),
+    ("s", "s"), ("t", "t̪"), ("[aá]", "a"), ("[eé]", "e"), ("[ií]", "i"), ("[oó]", "o"), ("[uúü]", "u"), ("w", "w"),
+]
+
+
 def _clean(word: str) -> str:
     w = unicodedata.normalize("NFC", word.lower().replace("’", "'"))
     return re.sub(r"[^\w']", "", w).strip("_")
@@ -151,7 +168,7 @@ def lookup(word: str, lang: str, n: int | None = None) -> list[str]:
     if not found:
         raise KeyError(f"{word!r} is not in the {lang} dictionary; give its sounds in the score")
     if lang == "fr":
-        found = _sung(w, found)
+        found = [brun(w, f) for f in _sung(w, found)]
     if lang == "es":  # the dictionary also swallows the ends of words, as much of Spain does: paz, pah, pa
         found = sorted([f for f in found if "h" not in f] or found, key=len, reverse=True)
         found = [["s" if x == "θ" else x for x in f] for f in found]  # c and z as in American Spanish
@@ -189,6 +206,16 @@ def _sung(word: str, found: list[list[str]]) -> list[list[str]]:
     return clear or keep
 
 
+def brun(word: str, ph: list[str]) -> list[str]:
+    """un, brun and parfum have a vowel of their own, which dictionaries and labels write as that of vin."""
+    vin, un = phones._nfc("ɛ̃"), phones._nfc("œ̃")
+    spelt = re.findall(r"(?:[aeo]?[iy]|u|(?<=[iy])e)[nm](?![aeiouyhnmàâéèêëîïôöùûœ])", _clean(word))
+    at = [i for i, p in enumerate(ph) if p == vin]
+    if len(at) != len(spelt):
+        return ph
+    return [un if i in at and spelt[at.index(i)][0] == "u" else p for i, p in enumerate(ph)]
+
+
 FRENCH_SUNG = {"hélas": "e l ɑ s", "fils": "f i s", "ils": "i l", "il": "i l"}
 FRENCH_LINKS = {"z": r"[sxz]$", "n": r"^(un|mon|ton|son|en|on|bien|rien|aucun)$",
                 "t̪": r"^(tout|petit|grand|quand|est|sont|ont|vont|font|fait|quant|vingt|cent)$|(ait|aient|ent|ont)$"}
@@ -221,7 +248,12 @@ def transcribe(word: str, lang: str, syllables: int | None = None, **style) -> l
         return italian(word)
     if lang not in DICTS:
         raise KeyError(f"{word!r}: {lang} cannot be read from its spelling; write the sounds in brackets, [k a]")
-    return lookup(word, lang, syllables)
+    try:
+        return lookup(word, lang, syllables)
+    except KeyError:
+        if lang == "es":
+            return _apply(_clean(word), SPANISH)
+        raise
 
 
 def text(under: list[str], lang: str, **style) -> list[str]:

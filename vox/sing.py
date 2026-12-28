@@ -1,16 +1,22 @@
-"""Sing a score: words and notes to a plan, the plan to a performance, the performance to sound."""
+"""Sing a score: words and notes to a plan, the plan to a performance, the performance to sound.
+
+Whose voice it is can be said by name, or shown: `like` is a recording of a singer whom the models have never met.
+"""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
 import numpy as np
 import torch
 
-from . import diction, perform, phones, timing, vocoder, voice
-from .audio import FPS, HOP, SR
+from . import diction, ear, perform, phones, rubato, timing, vocoder, voice
+from .audio import BANDS, FPS, HOP, SR, bright, mel
+from .buzz import buzz
 from .data import LANGS
-from .pack import label_frames
+from .example import Example
+from .pack import TECH, label_frames
 from .paths import MODELS
 from .rmvpe import fill
 from .score import Song
@@ -20,15 +26,21 @@ from .score import Song
 class Style:
     """How to sing. Names refer to the singers the models learnt from; mixes are allowed."""
     voice: dict[str, float] = field(default_factory=dict)  # whose timbre
-    accent: str = ""  # whose pronunciation; empty: the voices' own. For a language they never sang
+    accent: str = ""  # whose pronunciation; empty: the voices' own. It brings much of that singer's voice along. For a
+    # language a singer never sang, a mix of the two as voice was as plain
     manner: str = ""  # whose way of singing; empty: that of the accent, or else of the first voice
     bel: int = 1  # 1 classical, 0 pop, 2 not said
-    tech: int = 16  # bits of pack.TECH, or -1 to leave it open; 16: with vibrato, 0: a straight, plain tone
+    tech: int = -1  # bits of pack.TECH, 4 is breathy; -1 leaves it to the singer
     body: float = 0.0  # semitones by which the vocal tract is scaled; negative is larger
     vibrato: float | None = None  # semitones either side; None leaves it to the singer
     tune: float = 0.75  # share of the pitch error of each note that is taken out
-    life: float = 0.9  # 0 is the average singer, 1 a real one
-    push: float = 2.2  # articulation beyond the average; at 2.2 made words are as clear as sung ones
+    life: float = 1.0  # 0 is the average singer, 1 a real one
+    push: float = 1.0  # above 1 articulation is exaggerated: plainer words, and easier to tell from a singer
+    fit: float = 0.0  # how much more of a character than the model gives by itself: 1 sets singers twice as far apart
+    diction: float | None = 0.7  # how plain the consonants are, 0 the weakest of the recordings, 1 the plainest
+    rubato: float = 0.35  # how freely the voice moves against the beat: 0 on it, 1 as free as singers get
+    against: dict | None = None  # another singer's habits of rubato, any of rubato.VOICE
+    clean: bool = False  # after an example: as in a dry studio, not as the example was recorded
     takes: int = 8  # performances to choose from, phrase by phrase
     tries: int = 1  # renderings of the chosen one, of which the clearest is kept
     seed: int = 0
@@ -39,21 +51,36 @@ def _has(p: str) -> set[str]:
 
 
 SIGHT = int(1.5 * FPS)
+GLISSANDO = 1 << TECH.index("glissando")
 REST = [phones.ID[phones.SIL], phones.ID[phones.BREATH]]
 VOWEL = [phones.ID[p] for p in phones.SYLLABIC]
-STOPS = [phones.ID[p] for p in phones.SYMBOLS if "stop" in _has(p) and "unreleased" not in _has(p)]
-FREE = [*VOWEL, *(phones.ID[p] for p in phones.SYMBOLS if "voiced" in _has(p) and not _has(p) & {
-    "stop", "fricative", "affricate"})]  # what a stop opens into
 HUM = [phones.ID[p] for p in phones.SYMBOLS if "voiced" in _has(p) and _has(p) & {"nasal", "lateral", "trill", "tap"}]
-PLAIN = [phones.ID[p] for p in phones.SYMBOLS if "stop" in _has(p) and not _has(p) & {"aspirated", "voiced"}]
-SHARP = [phones.ID[p] for p in phones.SYMBOLS if "fricative" in _has(p) and "voiced" not in _has(p)
-         and _has(p) & {"alveolar", "postalveolar", "retroflex", "palatal"}]  # s and its kin
-
-
-def _longest(p: str) -> float:
-    """Seconds that nine in ten singers do not exceed. The timing model has never seen a song begin."""
-    has = _has(p)
-    return 0.16 if "stop" in has else 0.26 if has & {"fricative", "affricate"} else 0.24 if "nasal" in has else 0.21
+# These languages tell b, d, g from p, t, k by a hum before they open, not by a breath afterwards. The Russian singer
+# does it. The Italian, French and Spanish ones leave the hum out at the beginning of a phrase, so that a d is a t
+# there, and the sopranos inside one too; "je" begins like "chez"; and those of Italian breathe after p, t, k.
+HUMMED = ("it", "la", "fr", "es", "ru")
+SHUT = [phones.ID[p] for p in phones.SYMBOLS if "shut" in _has(p)]
+VOICED = [k for k in SHUT if "voiced" in _has(phones.SYMBOLS[k])]
+RUSTLE = [phones.ID[p] for p in phones.SYMBOLS if {"voiced", "fricative"} <= _has(p)]  # v z ʒ ʁ; German has them too
+MUTE = [phones.ID[p] for p in phones.SYMBOLS if "consonant" in _has(p) and "voiced" not in _has(p)]
+DRY = {phones.ID[phones._nfc(p)]: t for p, t in dict(  # seconds from the opening to the vowel, at most
+    p=0.035, t̪=0.04, k=0.06, b=0.02, d̪=0.025, ɡ=0.035).items()}
+# The French tenor's "un" lies between his "an" and his "in" (second formant 1190, 1060 and 1450 Hz). The voice has it
+# there too, on the notes where it learnt it, but the lower it is sung, the nearer it falls to "an": "dans un sommeil"
+# became "dans en". So it leans towards "in": from which note to which, and how far. He sings it open in "un chant" and
+# closed in "qu'un jour", so the voice is told that ʃ follows. That makes 650 and 1190 Hz on note 60, his are 673, 1209
+LEAN = {phones.ID[phones._nfc("œ̃")]: (phones.ID[phones._nfc("ɛ̃")], (50, 55, 60, 66), (1, 0.65, 0.45, 0),
+                                      phones.ID["ʃ"])}
+# seconds of a voiced sound that begins a phrase, at most. There the labels are least exact, and the timing has learnt
+# from them that the r of "reviens" lasts half a second
+FIRST = {phones.ID[p]: 0.2 if _has(p) & {"nasal", "lateral", "trill", "tap"} else 0.16 for p in phones.SYMBOLS
+         if {"voiced", "consonant"} <= _has(p) and "shut" not in _has(p) and p[-1] != "|"}
+# s, ʃ and their kind, after their closure if they have one
+SHARP = [phones.ID[p] for p in phones.SYMBOLS
+         if p.startswith(("s", "ʃ", "ʂ", "ɕ", "ts", "tʃ", "ʈʂ", "tɕ")) and p[-1] != "|"]
+# the hum, as in the closures between vowels: ms before the opening, level and noise under the vowel, semitones
+ENTER = np.array([[100, 80, 60, 40, 20, 5], [-26, -16, -13, -12.5, -12, -9], [-40, -32, -29, -28, -25, -20],
+                  [-3, -2.8, -2.5, -2.2, -1.8, -1.3]])
 
 
 def _core(ph: list[str]) -> int:
@@ -71,7 +98,6 @@ def plan(song: Song, model: timing.Timing, singers: list[str], st: Style, lead: 
     rng = np.random.default_rng(st.seed + 1)
     s = song.syllables
     n = len(s)
-    core = [_core(x.ph) for x in s]
     drift = np.zeros(n)  # singers are a little early or late, and stay so for a while
     for i in range(1, n):
         drift[i] = 0.6 * drift[i - 1] + rng.normal(0, 0.011)
@@ -83,14 +109,16 @@ def plan(song: Song, model: timing.Timing, singers: list[str], st: Style, lead: 
     ph = [list(x.ph) for x in s]
     long = [False] * n
     for i in range(1, n):
-        if not rest[i - 1] and len(ph[i - 1]) > core[i - 1] + 1 and core[i] and ph[i - 1][-1] == ph[i][0]:
+        if not rest[i - 1] and len(ph[i - 1]) > _core(ph[i - 1]) + 1 and _core(ph[i]) and ph[i - 1][-1] == ph[i][0]:
             ph[i - 1].pop()
             long[i] = True
+    ph = [phones.states(x) for x in ph]  # a stop is its closure and its release
+    core = [_core(x) for x in ph]
     # the string of sounds with breaths in the rests, for the timing model
-    ids, is_core, room, edge, who = [], [], [], [], []
+    ids, is_core, room, edge, double, who = [], [], [], [], [], []
 
-    def add(p: str, c: bool, g: float, e: bool, i: int, role: str) -> None:
-        ids.append(phones.ID[p]), is_core.append(c), room.append(g), edge.append(e)
+    def add(p: str, c: bool, g: float, e: bool, i: int, role: str, lg: bool = False) -> None:
+        ids.append(phones.ID[p]), is_core.append(c), room.append(g), edge.append(e), double.append(lg)
         who.append((i, role))
 
     for i, x in enumerate(s):
@@ -99,11 +127,11 @@ def plan(song: Song, model: timing.Timing, singers: list[str], st: Style, lead: 
         if i == 0 or rest[i - 1]:
             add(phones.BREATH, False, before, True, i, "breath")
         for k, p in enumerate(ph[i][:core[i]]):
-            add(p, False, before, new and k == 0, i, "onset")
+            add(p, False, before, new and k == 0, i, "onset", long[i] and k <= int(ph[i][0][-1] == "|"))
         add(ph[i][core[i]], True, gap[i], new and core[i] == 0, i, "core")
         for p in ph[i][core[i] + 1:]:
             add(p, False, gap[i], False, i, "coda")
-    f = timing.features(np.array(ids), np.array(is_core), np.array(room), np.array(edge))
+    f = timing.features(np.array(ids), np.array(is_core), np.array(room), np.array(edge), np.array(double))
     manner = st.manner or st.accent or next(iter(st.voice), "")
     w = singers.index(manner) if manner in singers else len(singers)
     with torch.inference_mode():
@@ -112,11 +140,23 @@ def plan(song: Song, model: timing.Timing, singers: list[str], st: Style, lead: 
     z = np.clip(rng.normal(size=len(ids)), -1.6, 1.6) * 0.7 * st.life
     dur = np.exp(m[0].numpy() + sd[0].numpy() * z)
     air = np.array(ids) == phones.ID[phones.BREATH]
-    dur = np.where(air, dur, np.minimum(dur, [_longest(phones.SYMBOLS[k]) for k in ids]))
-    for k, (i, role) in enumerate(who):
-        if long[i] and role == "onset" and who[k - 1] != (i, role):
-            dur[k] = max(1.7 * dur[k], dur[k] + 0.06)
+    dur = np.where(air, dur, np.minimum(dur, model.most.numpy()[ids, np.array(double, int)]))
+    dur = np.where(np.r_[False, air[:-1]], np.minimum(dur, [FIRST.get(k, 9.0) for k in ids]), dur)
+    if song.lang in HUMMED:
+        most = np.array([DRY.get(k, 9.0) for k in ids])
+        breathed = dur - np.where(most < 1, most * (1 - np.exp(-dur / most)), dur)
+        dur += 0.5 * np.append(breathed[1:], 0) - breathed  # half goes to the closure; all of it would double the stop
+        dur = np.where(np.isin(ids, VOICED) & np.r_[False, air[:-1]], 0.09 * np.exp(0.2 * z), dur)
     ev: list[tuple[float, str, int]] = []  # start, sound, word
+    begins = [i for i in range(n) if i == 0 or rest[i - 1]]
+    sung = {i: end[k - 1] - beat[i] for i, k in zip(begins, [*begins[1:], n])}  # seconds of the phrase that begins here
+
+    def vary(share: float) -> float:
+        return float(np.exp(share * st.life * np.clip(rng.normal(), -1.5, 1.5)))
+
+    def squeeze(d: np.ndarray, k: float) -> np.ndarray:
+        """Shorter, if there is no room, but no release under 12 ms."""
+        return np.maximum(d * min(1, k), np.minimum(d, 0.012))
 
     def block(i: int, role: str) -> tuple[list[str], np.ndarray]:
         k = [j for j, (a, r) in enumerate(who) if a == i and r == role]
@@ -130,30 +170,40 @@ def plan(song: Song, model: timing.Timing, singers: list[str], st: Style, lead: 
             off, off_d = block(i - 1, "coda")
             v0 = beat[i - 1]
             if rest[i - 1]:
-                stop = end[i - 1] if beat[i] - end[i - 1] > 0.09 else beat[i] - on_d.sum() - 0.28
-                stop = max(stop, v0 + 0.12)
-                off_d = off_d * min(1, 0.5 * (stop - v0) / max(1e-6, off_d.sum()))
+                # without a rest, or with one too short to breathe in, the time comes from the note before. Singers
+                # take 0.36 s after a short note and 0.7 s after a very long one
+                room_ = beat[i] - v0
+                take = min(0.45 * room_, 0.22 + 0.4 * (1 - np.exp(-room_ / 1.3))) * vary(0.2)
+                stop = max(min(end[i - 1], beat[i] - on_d.sum() - max(0.2, take)), v0 + 0.12)
+                off_d = squeeze(off_d, 0.5 * (stop - v0) / max(1e-6, off_d.sum()))
                 a = stop - 0.6 * off_d.sum()
                 for p, d in zip(off, off_d):
                     ev.append((a, p, s[i - 1].word))
                     a += d
                 prev_end = a
             else:
-                k = min(1, 0.55 * (beat[i] - v0) / max(1e-6, off_d.sum() + on_d.sum()))
-                off_d, on_d = off_d * k, on_d * k
+                k = 0.55 * (beat[i] - v0) / max(1e-6, off_d.sum() + on_d.sum())
+                off_d, on_d = squeeze(off_d, k), squeeze(on_d, k)
                 a = beat[i] - on_d.sum() - off_d.sum()
                 for p, d in zip(off, off_d):
                     ev.append((a, p, s[i - 1].word))
                     a += d
         if i == 0 or rest[i - 1]:
-            on_d = on_d * min(1, 0.8 * (beat[i] - prev_end) / max(1e-6, on_d.sum()))
+            on_d = squeeze(on_d, 0.8 * (beat[i] - prev_end) / max(1e-6, on_d.sum()))
             a = beat[i] - on_d.sum()
-            _, bd = block(i, "breath")
-            b = min(float(np.clip(bd[0], 0.18, 0.75)), 0.95 * (a - prev_end))
-            if a - b - prev_end > 0.02 and i:
+            # between breath and voice singers are still for a fifth of the pause, less before what needs no voice. If
+            # that is left out, the voice, which has heard no other beginning, makes the pause inside the first vowel
+            p = (on or ph[i][core[i]:])[0]
+            share = 0.16 if p[-1] == "|" else 0.2 if "voiced" in _has(p) else 0.13
+            still = share * min(0.8, a - prev_end) * vary(0.35)
+            # they breathe in for 0.4 to 0.5 s if there is time. The labels, and what has learnt from them, say half of
+            # that: they leave out how a breath swells and dies away
+            b = min((0.4 + 0.02 * min(sung[i] - 3, 6)) * vary(0.25), 0.95 * (a - still - prev_end))
+            breathe = b > 0.12
+            if i and a - breathe * (still + b) - prev_end > 0.02:
                 ev.append((prev_end, phones.SIL, -1))
-            if b > 0.12:
-                ev.append((a - b, phones.BREATH, -1))
+            if breathe:
+                ev += [(a - still - b, phones.BREATH, -1), (a - still, phones.SIL, -1)]
         a = beat[i] - on_d.sum()
         for p, d in zip(on, on_d):
             ev.append((a, p, x.word))
@@ -180,11 +230,10 @@ def plan(song: Song, model: timing.Timing, singers: list[str], st: Style, lead: 
                 at = t + lead + rng.normal(0, 0.012)
             elif x.word not in seen:
                 at = first_of[x.word]
-            else:  # inside a word the pitch turns within the consonant
+            else:  # inside a word it is marked, as in the recordings, from the vowel or, one time in three, before it
                 on_d = block(i, "onset")[1]
                 j = starts[round(beat[i], 6)]
-                a = ev[j - len(on_d)][0] if len(on_d) else beat[i]
-                at = a + rng.uniform(0.15, 0.7) * (beat[i] - a)
+                at = ev[j - len(on_d)][0] if len(on_d) and rng.random() < 1 / 3 else beat[i]
             marks.append((at, midi))
         seen.add(x.word)
     cuts = sorted({round(t, 4) for t, *_ in ev} | {round(t, 4) for t, _ in marks})
@@ -196,9 +245,14 @@ def plan(song: Song, model: timing.Timing, singers: list[str], st: Style, lead: 
         rec["ph"].append(p), rec["t0"].append(max(0.0, t)), rec["word"].append(wd)
         rec["pitch"].append(marks[k][1] if wd >= 0 and k >= 0 else 0)
     m = len(cuts)
+    # as the recordings are marked: nothing in rests, and "glissando" on every word with more than one pitch
+    pitches: dict[int, set[int]] = {}
+    for w, midi in zip(rec["word"], rec["pitch"]):
+        pitches.setdefault(w, set()).add(midi)
+    tech = [0 if w < 0 else max(0, st.tech) | GLISSANDO * (len(pitches[w]) > 1) for w in rec["word"]]
     # one number per sung note, so that repeated pitches inside a word stay one note
-    rec |= dict(kind=[2 if w >= 0 else 1 for w in rec["word"]], notedur=[0] * m,
-                tech=[max(0, st.tech)] * m, guess=[0] * m, n=int(total * FPS))
+    rec |= dict(kind=[2 if w >= 0 else 1 for w in rec["word"]], notedur=[0] * m, tech=tech, guess=[0] * m,
+                n=int(total * FPS))
     return rec
 
 
@@ -225,18 +279,52 @@ def _runs(on: np.ndarray) -> list[tuple[int, int]]:
     return list(zip(np.flatnonzero(~x[:-1] & x[1:]).tolist(), np.flatnonzero(x[:-1] & ~x[1:]).tolist()))
 
 
-def _hush(ph: np.ndarray, n: int) -> np.ndarray:
-    """Gain that lets rests die away into silence: the voice has learnt the noise of the studios too."""
+def _hush(ph: np.ndarray, n: int, more: np.ndarray | float = 0.0) -> np.ndarray:
+    """Gain that lets rests die away into silence: the voice has learnt the noise of the studios too. And a breath is
+    over before a stop closes; some singers grunt there. more: other gains, dB per frame."""
     g = np.zeros(len(ph))
     for a, c in _runs(ph == phones.ID[phones.SIL]):
         since, until = np.arange(c - a) if a else np.full(c - a, 99), np.arange(c - a, 0, -1) if c < len(ph) else 99
         g[a:c] = np.maximum(-90, np.maximum(-2.5 * since, -10.0 * (until - 1)))  # 0.2 dB a millisecond, then back
+    for a, c in _runs(np.isin(ph, SHUT)):
+        if a > 5 and ph[a - 1] in REST:
+            g[a - 5:a] = np.minimum(g[a - 5:a], np.arange(-6, -36, -6))
+            if ph[a] not in VOICED:
+                g[a:c - 1] = -40
+    g += more
     return 10 ** (np.interp((np.arange(n) + 0.5) / HOP - 0.5, np.arange(len(ph)), g) / 20)
+
+
+def _breaths(ph: np.ndarray, y: np.ndarray, seed: int) -> np.ndarray:
+    """dB for breaths softer than singers take them. At its loudest a breath lies 24 dB under a vowel of -22 dB, a
+    little less after a short pause, give or take 5 dB; the voice makes all of them soft."""
+    rng, n = np.random.default_rng(seed + 2), len(ph)
+    x = np.pad(y.astype(float), (0, max(0, n * HOP - len(y))))[: n * HOP].reshape(n, HOP)
+    level, up = 10 * np.log10(np.convolve((x ** 2).mean(1), np.ones(3) / 3, "same") + 1e-9), np.zeros(n)
+    for a, c in _runs(np.isin(ph, REST)):
+        vary, air = float(np.clip(rng.normal(), -1.5, 1.5)), np.flatnonzero(ph[a:c] == phones.ID[phones.BREATH]) + a
+        vowel = np.flatnonzero(np.isin(ph[c:c + 50], VOWEL)) + c
+        if len(air) > 8 and len(vowel):
+            least = 0.3 * np.median(level[vowel[2:14]]) - 40 - 3.5 * np.log((c - a) / FPS / 0.55) + 4 * vary
+            edge = np.minimum(np.arange(len(air)) + 1, np.arange(len(air), 0, -1)) / 5
+            up[air] = np.clip(least - np.percentile(level[air], 95), 0, 10) * np.minimum(1, edge)
+    return up
 
 
 def _blur(x: np.ndarray, sigma: float, reach: int) -> np.ndarray:
     k = np.exp(-0.5 * (np.arange(-reach, reach + 1) / sigma) ** 2)
     return np.convolve(np.pad(x, reach, mode="edge"), k / k.sum(), "valid")
+
+
+def _smooth(off: np.ndarray, note: np.ndarray) -> np.ndarray:
+    """Without what trembles from frame to frame. Up to 20 Hz a voice flutters by a few cents, and that has to stay. It
+    is the pitch that is smoothed, not its distance from the written note: the distance has to jump where a slurred note
+    begins, and the pitch must not."""
+    out = off.copy()
+    for a, c in _runs(note > 0):
+        y = np.pad(note[a:c] + off[a:c], 2, mode="edge")
+        out[a:c] = np.convolve(y, np.array([-1, 4, 10, 4, -1]) / 16, "valid") - note[a:c]
+    return out
 
 
 def _steady(off: np.ndarray, first: np.ndarray, note: np.ndarray, tune: float, room: float = 0.25,
@@ -269,11 +357,6 @@ def _steady(off: np.ndarray, first: np.ndarray, note: np.ndarray, tune: float, r
     return out
 
 
-def _near(loud: np.ndarray, reach: int = 24) -> np.ndarray:
-    """The level of the loudest sound around every frame."""
-    return np.lib.stride_tricks.sliding_window_view(np.pad(_blur(loud, 3, 9), reach, mode="edge"), 2 * reach + 1).max(1)
-
-
 def sags(vowel: np.ndarray, sound: np.ndarray, turn: np.ndarray, loud: np.ndarray, edge: int = 6, wide: int = 16
          ) -> list[tuple[int, int, int, float]]:
     """Places inside a held vowel where the level caves in: left shoulder, bottom, right shoulder, depth in dB.
@@ -299,106 +382,140 @@ def sags(vowel: np.ndarray, sound: np.ndarray, turn: np.ndarray, loud: np.ndarra
     return out
 
 
-# level from the last closed frame on, against the sound that follows: the median of three Italian singers,
-# the same within 2 dB for p, t, k, b, d and g
-RELEASE = np.array([-21, -11, -6.5, -4, -2, -1])
-# The performer is weakest at the edges of a phrase, so what those singers do there is written down. After a
-# breath, level and noise from 8 frames before the vowel to 3 after it begins: b, d and g hum first, p is shut
-# until a burst some 35 ms before the vowel (of ten shapes the one the recogniser heard most often as p)
-ENTER_P = np.array([[-40, -40, -40, -40, -22, -19, -21, -14, -6, -3, -1, 0],
-                    [-42, -42, -42, -42, -22, -19, -22, -21, -20, -20, -21, -22]], float)
-ENTER_VOICED = np.array([[-24, -20, -18, -17, -17, -16, -13, -9, -6, -3, -2, -1],
-                         [-36, -36, -35, -34, -32, -27, -25, -24, -22, -21, -22, -23]], float)
+# Beside a consonant a vowel is almost at once as loud as further in: nine in ten recorded ones lie above this, dB
+BESIDE = -np.array([10, 8, 6.5, 5.5, 4.8, 4.3, 3.8, 3.4, 3, 2.7, 2.4, 2.2, 2])
 
 
-def _release(loud: np.ndarray, a: int, c: int) -> tuple[float, int]:
-    """How fast the stop in frames a to c lets go (dB in two frames) and its last closed frame."""
-    t = np.arange(max(a, c - 3), c + 2)
-    j = t[: max(1, c - max(a, c - 3))]
-    return float((loud[t + 2] - loud[t]).max()), int(j[(loud[j + 1] - loud[j]).argmax()])
+def edges(ph: np.ndarray, loud: np.ndarray) -> list[tuple[np.ndarray, float]]:
+    """Where a vowel meets a consonant: its frames from there inwards, and how loud it is a little further in."""
+    out = []
+    cut = np.flatnonzero(np.r_[True, ph[1:] != ph[:-1], True])
+    for a, b in zip(cut[:-1], cut[1:]):
+        if ph[a] in VOWEL and b - a > 20:
+            for beside, t in (a - 1, np.arange(a, min(b, a + 28))), (b, np.arange(b - 1, max(a, b - 28) - 1, -1)):
+                if 0 <= beside < len(ph) and ph[beside] not in VOWEL + REST:
+                    out.append((t[:len(BESIDE)], float(np.median(loud[t[10:]]))))
+    return out
 
 
-def _shut(loud: np.ndarray, near: np.ndarray, a: int, c: int) -> int:
-    """Frames of the stop in a to c that are really closed: 22 dB below its neighbours."""
-    return int((loud[a:c] < near[a:c].min() - 22).sum())
-
-
-def _due(ph: np.ndarray, a: int) -> float:
-    """The release a stop should have at least: half of the singers' b, d and g are soft."""
-    return 8.0 if ph[a] in PLAIN else 4.0
-
-
-def accidents(ph: np.ndarray, turn: np.ndarray, off: np.ndarray, loud: np.ndarray, noise: np.ndarray) -> np.ndarray:
+def accidents(ph: np.ndarray, turn: np.ndarray, off: np.ndarray, loud: np.ndarray) -> np.ndarray:
     """What nobody wants to hear in a take, as a price per frame (roughly dB)."""
-    vowel, near = np.isin(ph, VOWEL), _near(loud)
+    vowel = np.isin(ph, VOWEL)
     cost = 0.4 * np.maximum(0, np.abs(_blur(off, 5, 15)) - 0.9) * vowel  # far from the note
     for _, i, _, depth in sags(vowel, ph, turn, loud):
         cost[i] += depth
-    for a, c in _runs(np.isin(ph, PLAIN)):  # p, t, k that puff as in English, or hardly close
-        cost[a] += 0.5 * np.maximum(0, noise[a:c] - near[a:c] + 14).sum()
-        cost[a] += 0.7 * max(0, loud[a:c].min() - near[a:c].min() + 20) + 1.5 * max(0, min(4, c - a - 3) - _shut(
-            loud, near, a, c))
-    for a, c in _runs(np.isin(ph, STOPS)):  # a stop is let go at once: most singers rise 7 to 20 dB
-        if c + 9 < len(ph) and ph[c] in FREE:
-            cost[a] += 0.5 * max(0, _due(ph, a) - _release(loud, a, c)[0])
-    for a, c in _runs(np.isin(ph, SHARP)):  # an s that is swallowed
-        cost[a] += 0.7 * max(0, near[a:c].max() - 20 - loud[a:c].max())
+    for t, level in edges(ph, loud):  # a vowel that is swallowed after a consonant, or before one
+        lack = level - loud[t[2:9]].mean()
+        cost[t[5]] += lack if lack > 5 else 0
     return cost
 
 
-def _edges(ph: np.ndarray, loud: np.ndarray, noise: np.ndarray) -> None:
-    """The first p, b, d, g after a breath and the last n, m, l, r before one, as singers do them; in place."""
-    for a, c in _runs(np.isin(ph, STOPS)):
-        lip = ph[a] == phones.ID["p"]
-        if a and ph[a - 1] in REST and c + 9 < len(ph) and ph[c] in FREE and (lip or ph[a] not in PLAIN):
-            t = np.arange(max(a, c - 8), c + 4)
-            level, air = (ENTER_P if lip else ENTER_VOICED)[:, t - c + 8] + float(np.median(loud[c + 3:c + 9]))
-            calm = t < c - 4 if lip else t < c - 2
-            noise[t[calm]] = np.minimum(noise[t[calm]], air[calm])
-            if lip:
-                loud[a:c - 4] = np.minimum(loud[a:c - 4], level[0])
-                noise[c:c + 4] = np.minimum(noise[c:c + 4], air[-4:])
-            loud[t], noise[t] = np.maximum(loud[t], level), np.maximum(noise[t], air)
-    for a, c in _runs(np.isin(ph, HUM)):
-        if a > 9 and c - a > 3 and c < len(ph) and ph[c] in REST:  # held at -6 dB, then let go in 4 frames
-            t = np.arange(c - a)
-            shape = np.maximum(-6, -2 - t) - 3.5 * np.maximum(0, t - (c - a) + 4)
-            loud[a:c] = np.maximum(loud[a:c], shape + float(np.median(loud[a - 9:a - 3])))
-
-
 def mend(ph: np.ndarray, turn: np.ndarray, loud: np.ndarray, noise: np.ndarray) -> None:
-    """Fill what level holes are left inside vowels, shut the p, t, k that are not, let go of the stops that
-    melt into the next sound, set the edges of the phrases and lift an s that is swallowed; in place."""
+    """Fill what level holes are left inside vowels and at their edges; in place."""
     vowel = np.isin(ph, VOWEL)
+
+    def lift(here: np.ndarray, least: np.ndarray) -> None:
+        up = np.maximum(loud[here], least) - loud[here]
+        loud[here] += up
+        noise[here] += np.minimum(up, 3)
+
     for wide in (16, 24, 40):
         for left, _, right, _ in sags(vowel, ph, turn, loud, wide=wide):
-            here = slice(left, right + 1)
-            line = np.interp(np.arange(left, right + 1), [left, right], [loud[left], loud[right]])
-            up = np.maximum(loud[here], line - 1.5) - loud[here]
-            loud[here] += up
-            noise[here] += np.minimum(up, 3)
-    near = _near(loud)
-    for a, c in _runs(np.isin(ph, PLAIN)):  # a p, t or k that hisses through is closed for 35 to 60 ms
-        if c - a > 5 and _shut(loud, near, a, c) < 3:
-            t = np.arange(a + 1, c - 3)[-5:]
-            low = near[a:c].min() - 28
-            loud[t], noise[t] = np.minimum(loud[t], low), np.minimum(noise[t], low)
-            loud[t[0] - 1] = min(loud[t[0] - 1], low + 14)
-    for a, c in _runs(np.isin(ph, STOPS)):
-        hums = ph[a] not in PLAIN and a and ph[a - 1] in REST
-        if not hums and c - a > 2 and c + 9 < len(ph) and ph[c] in FREE and _release(loud, a, c)[0] < _due(ph, a):
-            j = _release(loud, a, c)[1]
-            curve = float(np.median(loud[c + 3:c + 9])) + RELEASE * (0.6 if _due(ph, a) < 8 else 1)
-            shut = slice(max(a + 1, j - 2), j + 1)
-            loud[shut] = np.minimum(loud[shut], curve[0])
-            loud[j + 1:j + 6] = np.maximum(loud[j + 1:j + 6], curve[1:])
-    _edges(ph, loud, noise)
-    near = _near(loud)
+            here = np.arange(left, right + 1)
+            lift(here, np.interp(here, [left, right], [loud[left], loud[right]]) - 1.5)
+    for t, level in edges(ph, loud):
+        lift(t, level + BESIDE[:len(t)])
+
+
+def _near(ph: np.ndarray, loud: np.ndarray, a: int, c: int) -> tuple[float, int]:
+    """How loud the vowel after frames a to c is, or else the one before, and where it begins or ends."""
+    v = np.flatnonzero(np.isin(ph[c:c + 40], VOWEL))
+    if len(v) and c + v[0] + 9 < len(ph) and not np.isin(ph[c:c + v[0]], REST).any():
+        return float(np.median(loud[c + v[0] + 3:c + v[0] + 9])), c + int(v[0])
+    v = np.flatnonzero(np.isin(ph[max(0, a - 40):a], VOWEL))
+    if len(v) and a > 48:
+        e = max(0, a - 40) + int(v[-1])
+        return float(np.median(loud[e - 8:e - 2])), e
+    return -99.0, a
+
+
+def _hum(ph: np.ndarray, f0: np.ndarray, loud: np.ndarray, noise: np.ndarray, stops: bool = True) -> np.ndarray:
+    """b, d, g hum before they open, v, z, ʒ all through; in place. Gives the level of the hum, -99 where is none."""
+    level = np.full(len(ph), -99.0)
+    rest = np.isin(ph, REST)
+    for a, c in _runs(np.isin(ph, RUSTLE)):  # beside a p, t, k, f or s they do lose their voice
+        if not (a and ph[a - 1] in MUTE or c < len(ph) and ph[c] in MUTE):
+            level[a:c] = max(-99, _near(ph, loud, a, c)[0] - 14)
+    for a, c in _runs(np.isin(ph, VOICED)) if stops else ():
+        top, v = _near(ph, loud, a, c)
+        if not a or top < -90 or v < c:
+            continue
+        t = np.arange(a, c)
+        level[t] = top - 13
+        if rest[a - 1]:
+            ms, up, air, below = ENTER[:, ::-1]
+            until = (c - t - 0.5) / FPS * 1000
+            loud[t], noise[t] = top + np.interp(until, ms, up), top + np.interp(until, ms, air)
+            f0[t] = f0[v] * 2 ** (np.interp(until, ms, below) / 12)
+        else:  # the vowels on both sides still sound in the first and the last frames
+            loud[t] = top - 12.5 + 7 * np.exp((a - t) / 2) + 4 * np.exp((t - c + 1) / 1.5)
+            noise[t] = top - 25.5 + 5 * np.exp((a - t) / 2) + 6 * np.exp((t - c + 1) / 1.5)
+    return level
+
+
+def _draw(m: torch.Tensor, ph: np.ndarray, f0: np.ndarray, level: np.ndarray) -> torch.Tensor:
+    """The hum drawn into the picture, for the voices that have learnt to leave it out even when they are asked for it.
+    level: dB in the frames that hum, -99 elsewhere. The overtones are those of the closures in the recordings."""
+    n = len(ph)
+    gain = np.zeros(n * HOP)
+    for a, c in _runs(level > -90):
+        t = np.arange(a * HOP, c * HOP)
+        rise = (0.025 if not a or ph[a - 1] in REST else 0.008) * SR
+        fall = (0.05 if c == n or ph[c] in REST else 0.005) * SR
+        gain[t] = 10 ** (level[a:c].mean() / 20) * np.clip(np.minimum((t - a * HOP) / rise, (c * HOP - t) / fall), 0, 1)
+    if not gain.any():
+        return m
+    hz = np.interp((np.arange(n * HOP) + 0.5) / HOP - 0.5, np.arange(n), f0)
+    slope = np.interp(hz, [100, 150, 200], [8, 13, 19])  # dB an octave
+    phase = 2 * np.pi * np.cumsum(hz) / SR
+    x = sum(10 ** (-slope * np.log2(k) / 20) * np.sin(k * phase) * (k * hz < 2500) for k in range(1, 9))
+    h = mel(torch.from_numpy((x * gain * np.sqrt(2)).astype(np.float32))[None].to(m.device))
+    return torch.where(torch.from_numpy(level > -90).to(m.device)[None, :, None], torch.maximum(m, h.to(m.dtype)), m)
+
+
+def lean(b: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    """For every frame the sound it leans towards, how far, and the sound it is to be told that follows."""
+    other, after, far = b["ph"].clone(), b["ph_next"].clone(), torch.zeros(b["ph"].shape, device=b["ph"].device)
+    for p, (q, notes, much, then) in LEAN.items():
+        on = b["ph"] == p
+        other[on], after[on] = q, then
+        far[on] = torch.from_numpy(np.interp(b["note"][on].cpu().numpy(), notes, much)).to(far)
+    return dict(other=other, far=far, ph_next=after)
+
+
+def _sharpen(m: torch.Tensor, ph: np.ndarray, loud: np.ndarray, diction: float) -> torch.Tensor:
+    """No s or ʃ weaker than singers have it, nor with the hum of a z. How strong one gets is otherwise left to chance,
+    and two of the singers are 5 dB below the others. At diction 0.7 the least is what twelve singers have on average:
+    31 dB for a vowel of -20 dB, going only half way with louder and softer ones. An s may fade, but not begin weakly.
+    The hum is an accident, one in thirty between vowels; it goes down to 36 dB below them, where Italian singers have
+    it."""
+    level, up, down = bright(m[0]), np.zeros(len(ph)), np.zeros((len(ph), len(BANDS)))
+    hum = 10 * m[0, :, (BANDS > 100) & (BANDS < 1000)].double().mul(2).exp().sum(1).log10().cpu().numpy()
     for a, c in _runs(np.isin(ph, SHARP)):
-        slope = np.minimum(1, np.minimum(np.arange(1, c - a + 1), np.arange(c - a, 0, -1)) / 3)
-        up = max(0, near[a:c].max() - 20 - loud[a:c].max()) * slope
-        loud[a:c] += up
-        noise[a:c] += up
+        beside, v = _near(ph, loud, a, c)
+        if c - a > 3 and beside > -60:
+            least = beside + 31 - 0.47 * (beside + 20) + 10 * (diction - 0.7)
+            t, k = np.arange(a, c), (a + c) // 2
+            one, two = (np.clip(least - np.percentile(level[i:j], 75), 0, 14) for i, j in ((a, k), (k, c)))
+            up[t] = np.interp(t, [(a + k) / 2, (k + c) / 2], [one, min(one, two)])
+            up[t] *= np.clip(np.minimum(t - a + 1, c - t) / 3, 0, 1)
+            much = np.median(hum[a + 2:c - 1]) - np.median(hum[v + 3:v + 9] if v >= c else hum[v - 8:v - 2])
+            if much > -14:
+                top = (3500, 5000) if phones.SYMBOLS[ph[a]].startswith(("s", "ts")) else (1500, 2500)
+                inside = np.clip(np.minimum(t - a, c - 1 - t) / 3, 0, 1)
+                down[t] = (much + 36) * inside[:, None] * np.interp(BANDS, top, (1, 0))
+    treble = np.interp(BANDS, [1500, 3000], [0, 1])
+    return m + torch.from_numpy((up[:, None] * treble - down) * np.log(10) / 20).to(m)[None]
 
 
 def phrases(ph: np.ndarray) -> list[tuple[int, int]]:
@@ -411,71 +528,167 @@ def phrases(ph: np.ndarray) -> list[tuple[int, int]]:
     return list(zip(edge, [*edge[1:], len(ph)]))
 
 
-def best(ph: np.ndarray, first: np.ndarray, takes: tuple[np.ndarray, np.ndarray, np.ndarray]) -> list[np.ndarray]:
-    """The cleanest take of every phrase. takes: pitch offset, loudness and noise, one row per take."""
+def best(ph: np.ndarray, first: np.ndarray, takes: tuple[np.ndarray, np.ndarray, np.ndarray],
+         note: np.ndarray | None = None, wave: float | None = None) -> list[np.ndarray]:
+    """The cleanest take of every phrase. takes: pitch offset, loudness and noise, one row per take.
+
+    The straightest take has the fewest accidents. So, if the notes are given, only that half of the takes is asked
+    whose vibrato is nearest to what is usual among them in this phrase, or as much wider or narrower as it takes to
+    make it `wave` in the whole song. A long note that has hardly any is an accident too, where the others have it.
+    """
     turn = np.zeros(len(ph), bool)
     turn[first] = True
-    cost = np.array([accidents(ph, turn, *x) for x in zip(*takes)])
+    since = np.arange(len(ph)) - first[np.cumsum(turn) - 1]
+    cost = np.array([accidents(ph, turn, off, loud) for off, loud, _ in zip(*takes)])
     out = [np.zeros(len(ph)) for _ in takes]
+    much = 1.0
+    if note is not None and wave is not None:
+        size = [perform.swing(note + x, np.isin(ph, VOWEL) & (note > 0), note, since, perform.STEADY) for x in takes[0]]
+        if None not in size:
+            much = float(np.clip(wave / max(0.02, np.median(size)), 0.6, 1.6)) if wave else 0.0
     for a, c in phrases(ph):
-        k = int(cost[:, a:c].sum(1).argmin())
+        some, price = np.arange(len(cost)), cost[:, a:c].sum(1)
+        if note is not None:
+            here = np.isin(ph[a:c], VOWEL) & (note[a:c] > 0), note[a:c], since[a:c]
+            semis = [note[a:c] + x[a:c] for x in takes[0]]
+            size = [perform.swing(x, *here) for x in semis]
+            if None not in size:
+                usual = much * float(np.median(size))
+                far = np.abs(np.array(size) - usual)
+                if usual > 0.2:
+                    still = [[max(0, 1 - w / (0.5 * usual)) for _, w in perform.swings(x, *here, perform.STEADY)]
+                             for x in semis]
+                    far += [0.5 * usual * sum(x) / max(1, len(x)) for x in still]
+                    price += [12 * sum(x) for x in still]
+                some = np.argsort(far)[: (len(far) + 1) // 2]
+        k = some[price[some].argmin()]
         for y, x in zip(out, takes):
             y[a:c] = x[k, a:c]
     mend(ph, turn, out[1], out[2])
     return out
 
 
-class Singer:
-    """The three models and the vocoder together. On a fast processor a song takes about four times its length."""
+def places(held: np.ndarray, size: int = 1024, most: int = 4) -> np.ndarray:
+    """The frames of a few windows with the most of `held` in them: one place does not show how a whole song goes."""
+    starts = np.arange(0, len(held), size)
+    much = np.array([held[a:a + size].sum() for a in starts])
+    return np.concatenate([np.arange(a, min(a + size, len(held))) for a in np.sort(starts[np.argsort(-much)[:most]])])
 
-    def __init__(self, voice_name: str, perform_name: str, timing_name: str, device: str = "cpu") -> None:
+
+def aim(answer: Callable[[float], float | None], wish: float, most: float = 2.0, rounds: int = 5) -> float:
+    """What to tell the performer so that its vibrato gets as wide as wished: what it is told is not what it sings."""
+    seen: dict[float, float] = {}
+    told = min(wish, most)
+    for _ in range(rounds):
+        got = answer(told)
+        if got is None:
+            return told
+        seen[told] = got
+        if abs(got - wish) < 0.05 * wish + 0.02:
+            break
+        less, more = ([(t, g) for t, g in seen.items() if (g > wish) == side] for side in (False, True))
+        if less and more:
+            (a, u), (c, v) = max(less), min(more)
+            told = a + (c - a) * float(np.clip((wish - u) / (v - u), 0.2, 0.8))
+        else:
+            told = min(most, told * float(np.clip(wish / max(0.05, got), 0.4, 2.5)))
+        if told in seen:
+            break
+    return min(seen, key=lambda t: abs(seen[t] - wish))
+
+
+class Singer:
+    """The three models and the vocoder together. Without a graphics card a minute of music takes half an hour of
+    processor time, spread over the cores."""
+
+    def __init__(self, voice_name: str = "voice2", perform_name: str = "perf2", timing_name: str = "time2",
+                 device: str = "cpu") -> None:
         self.dev = device
         self.voice, self.meta = voice.load(MODELS / f"{voice_name}.pt", device)
         self.perf, self.pmeta = perform.load(perform_name, device)
+        self.habits = perform.SINGERS | self.pmeta.get("habits", {})
         self.timing, self.tsingers = timing.load(timing_name)
         self.voc = vocoder.load(device=device)
         self.ear: torch.nn.Module | None = None
 
-    def _who(self, table: torch.nn.Embedding, names: list[str], mix: dict[str, float]) -> torch.Tensor:
+    def who(self, net: torch.nn.Module, mix: dict[str, float]) -> torch.Tensor:
+        """The vector of a singer, a mix or, if none is named, of nobody in particular."""
+        table, names = net.ctx.singer.weight, (self.meta if net is self.voice else self.pmeta)["singers"]
         if not mix:
-            return table.weight[-1][None, None]
+            return table[-1][None, None]
         w = sum(mix.values())
-        return sum(table.weight[names.index(k)] * v / w for k, v in mix.items())[None, None]
+        return sum(table[names.index(k)] * v / w for k, v in mix.items())[None, None]
 
     def frames(self, rec: dict, lang: str, st: Style) -> dict[str, torch.Tensor]:
         lab = label_frames(rec, rec["n"])
         # deep inside a long note the ends are out of sight: in the recordings, whatever is labelled as
         # one note of six seconds is mostly several, and the models have learnt to wander there
-        b = {k: torch.from_numpy(np.asarray(v).astype(np.int64))[None].to(self.dev) for k, v in lab.items()
-             if k != "ok"}
+        b = {k: torch.from_numpy(np.asarray(v).astype(np.float32 if k in ("since", "until") else np.int64))[None].to(
+            self.dev) for k, v in lab.items() if k != "ok"}
         b |= {k: b[k].clamp(max=SIGHT) for k in ("since", "until", "n_since", "n_until")}
+        plain = 0 if st.diction is None else 1 + round(254 * min(1, max(0, st.diction)))
+        b["clear"] = torch.where(torch.isin(b["ph"], torch.tensor(VOWEL + REST, device=self.dev)), 0, plain)
         one = torch.ones(1, rec["n"], dtype=torch.long, device=self.dev)
         return b | dict(lang=one * LANGS.index(lang), bel=one * st.bel)
 
     @torch.inference_mode()
-    def performance(self, song: Song, rec: dict, st: Style, steps: int = 20) -> dict[str, torch.Tensor]:
+    def performance(self, song: Song, rec: dict, st: Style, steps: int = 20, like: Example | None = None
+                    ) -> dict[str, torch.Tensor]:
         """Adds pitch, loudness and breath noise to the frames."""
         b = self.frames(rec, song.lang, st)
         n = rec["n"]
         manner = st.manner or st.accent or next(iter(st.voice), "")
-        known = self.pmeta["singers"]
-        b["who"] = self._who(self.perf.ctx.singer, known, {manner: 1.0} if manner in known else {})
+        b["who"] = self.who(self.perf, {manner: 1.0} if manner in self.pmeta["singers"] else {})
+        shown: list[dict | None] = [None]
+        if like and not manner:  # half of the takes after one part of the example, half after another
+            shown = [like.frames(u, v, self.dev) for u, v in like.pieces(2)]
+            for x in shown:  # the example may be tuned higher or lower than the piece
+                x["f0"] = x["f0"] * 2 ** (-like.tuning / 12)
+                x["who"] = b["who"]
+            b["bel"] = torch.full_like(b["bel"], 2)
         note = b["note"][0].cpu().numpy()
         first = np.flatnonzero(np.r_[True, (b["n_since"][0].cpu().numpy()[1:] == 0)])
         which = np.repeat(np.arange(len(first)), np.diff(np.append(first, n)))
-        vib = -1.0 if st.vibrato is None else st.vibrato
+        wave = st.vibrato
+        if wave is None:
+            wave = like.swing() if shown[0] else self.habits.get(manner, [None])[-1]
         zeros = torch.zeros(1, n, device=self.dev)
-        flags = dict(know_tech=torch.full((1,), float(st.tech >= 0), device=self.dev))
-        plan_ = dict(n_loud=zeros, n_vib=zeros + vib, know_level=torch.zeros(1, device=self.dev),
+        flags = dict(know_tech=torch.full((1,), float(st.tech >= 0 and shown[0] is None), device=self.dev))
+        # in the recordings only longer notes have a width of vibrato (perform.summarise), it is hardly ever above 1.6,
+        # and it varies from note to note by a third; the performer adds a part of that itself
+        long, most = np.diff(np.append(first, n)) >= perform.STEADY, 1.6 if st.vibrato is None else 2.0
+        vary = np.exp(0.28 * np.random.default_rng(st.seed).normal(size=len(first)))
+
+        def told(x: float | None) -> torch.Tensor:
+            row = np.where(long, -1.0 if x is None else np.minimum(most, x * vary), -1.0)[which]
+            return torch.from_numpy(row.astype(np.float32))[None].to(self.dev)
+
+        plan_ = dict(n_loud=zeros, n_vib=zeros - 1, know_level=torch.zeros(1, device=self.dev),
                      know_vib=torch.ones(1, device=self.dev))
 
-        def sung() -> list[np.ndarray]:
+        def sung(takes: int = st.takes, part: torch.Tensor | slice = slice(None)) -> list[np.ndarray]:
+            rows = {k: v[:, part] if v.ndim > 1 and v.shape[1] == n else v for k, v in (b | plan_ | flags).items()}
             with torch.autocast(torch.device(self.dev).type, torch.bfloat16, enabled=self.dev != "cpu"):
-                x = self.perf.sing(b | plan_ | flags, steps=steps, seed=st.seed, heat=st.life, takes=st.takes)
-            return [y.float().cpu().numpy().astype(float) for y in x]
+                xs = [self.perf.sing(rows, steps=steps, seed=st.seed + 50 * k, heat=st.life, example=ex,
+                                     takes=-(-takes // len(shown))) for k, ex in enumerate(shown)]
+            return [torch.cat(y).float().cpu().numpy().astype(float) for y in zip(*xs)]
 
+        on, vowel = note > 0, np.isin(b["ph"][0].cpu().numpy(), VOWEL)
+        if wave:
+            held = vowel & on & long[which]
+            at = places(held)
+            part = torch.from_numpy(at).to(self.dev)
+            here = held[at], note[at], b["n_since"][0].cpu().numpy()[at]
+
+            def swing(x: float) -> float | None:
+                plan_["n_vib"] = told(x)
+                got = [perform.swing(_smooth(y, here[1]), *here, perform.STEADY) for y in sung(4, part)[0]]
+                return None if None in got else float(np.median(got))
+
+            plan_["n_vib"] = told(aim(swing, wave, most))
+        else:
+            plan_["n_vib"] = told(wave)
         off, loud, noise = sung()
-        on = note > 0
         level = np.zeros(n)
         for y in song.syllables:
             level[max(0, int((y.notes[0][0] + rec["lead"] - 0.25) * FPS)):] = y.level
@@ -488,8 +701,8 @@ class Singer:
             plan_ |= dict(n_loud=torch.from_numpy(ask[which].astype(np.float32))[None].to(self.dev),
                           know_level=torch.ones(1, device=self.dev))
             off, loud, noise = sung()
-        off, loud, noise = best(b["ph"][0].cpu().numpy(), first, (off, loud, noise))
-        off = _steady(_blur(off, 1.1, 3), first, note, st.tune, widest=max(0.8, st.vibrato or 0))
+        off, loud, noise = best(b["ph"][0].cpu().numpy(), first, (off, loud, noise), note, wave)
+        off = _steady(_smooth(off, note), first, note, st.tune, widest=max(0.8, st.vibrato or 0))
         f0 = np.where(note > 0, 440 * 2 ** ((note + off - 69) / 12), 0).astype(np.float32)
         ph = b["ph"][0].cpu().numpy()
         loud = np.where(ph == phones.ID[phones.SIL], np.minimum(loud, -58), loud)
@@ -500,34 +713,142 @@ class Singer:
         def t(x: np.ndarray) -> torch.Tensor:
             return torch.from_numpy(np.asarray(x, np.float32))[None].to(self.dev)
 
-        return b | dict(f0=t(fill(f0)), loud=t(loud), noise=t(noise), **flags)
+        # the level is the performer's inside the vowels; how a consonant sounds the voice knows better
+        core = np.isin(ph, VOWEL) & (b["since"][0].cpu().numpy() >= 2) & (b["until"][0].cpu().numpy() > 2)
+        hum = np.full(n, -99.0)
+        if song.lang in (*HUMMED, "de"):
+            f0 = fill(f0)
+            hum = _hum(ph, f0, loud, noise, song.lang in HUMMED)
+            core |= np.isin(ph, VOICED) & (hum > -90)
+        return b | dict(hum=t(hum), f0=t(fill(f0)), loud=t(loud), noise=t(noise), know_loud=t(core), know_noise=t(core),
+                        **flags)
 
     @torch.inference_mode()
-    def sound(self, b: dict[str, torch.Tensor], st: Style, steps: int = 20) -> tuple[np.ndarray, np.ndarray]:
+    def sound(self, b: dict[str, torch.Tensor], st: Style, steps: int = 8, like: Example | None = None
+              ) -> tuple[np.ndarray, np.ndarray]:
         """Waveform and mel of a performance."""
-        names = self.meta["singers"]
-        b = {k: v for k, v in b.items() if k != "who"}
-        b |= dict(who=self._who(self.voice.ctx.singer, names, {st.accent: 1.0} if st.accent else st.voice),
-                  shift=torch.full((1,), st.body, device=self.dev))
+        ph, f0, hum, loud = (b[k][0].cpu().numpy() for k in ("ph", "f0", "hum", "loud"))
+        b = {k: v for k, v in b.items() if k not in ("who", "hum")}
+        b |= lean(b) | dict(
+            who=self.who(self.voice, {st.accent: 1.0} if st.accent else st.voice),
+            shift=torch.full((1,), st.body, device=self.dev))
         if st.accent:
-            b["timbre"] = self._who(self.voice.ctx.singer, names, st.voice)
-        ms = [self.voice.paint(b, steps=steps, seed=st.seed + 100 * k, push=st.push) for k in range(st.tries)]
+            b["timbre"] = self.who(self.voice, st.voice)
+        shown = []
+        for u, v in like.pieces() if like else []:
+            x = like.frames(u, v, self.dev)
+            shown.append(x | dict(who=self.who(self.voice, {}).expand(1, v - u, -1)))
+        if shown and not st.voice:
+            # nor is the language said: it stands for the two or three singers who sang it, and sounds like them
+            b |= dict(who=b["who"].expand(1, b["ph"].shape[1], -1), bel=torch.full_like(b["bel"], 2),
+                      lang=torch.full_like(b["lang"], len(LANGS)), know_tech=torch.zeros(1, device=self.dev))
+            shown = [x | dict(lang=torch.full_like(x["lang"], len(LANGS))) for x in shown]
+            b["air"] = torch.full((1,), int(not st.clean), device=self.dev)
+
+        def paint(b: dict[str, torch.Tensor], seed: int, push: float | None = None) -> torch.Tensor:
+            m = self.voice.paint(b, steps=steps, seed=seed, push=push or st.push, examples=shown,
+                                 size=640 if shown else 768, fit=st.fit)
+            m = _draw(m, ph, f0, hum)
+            if st.diction is None or shown and not st.clean:  # in an old record there may be no treble to raise
+                return m
+            return _sharpen(m, ph, loud, st.diction)
+
+        ms = [paint(b, st.seed + 100 * k) for k in range(st.tries)]
         m = ms[0]
         if st.tries > 1:
             if self.ear is None:
-                self.ear = diction.aligner()
-            m, _ = diction.clearest(self.ear, ms, b["ph"][0].cpu().numpy(), b["note"][0].cpu().numpy() > 0)
+                self.ear = ear.load(self.dev)
+            heard = [(x, self.voc.long(x, b["f0"])[0].float().cpu().numpy()) for x in ms]
+            m, _ = diction.clearest(self.ear, heard, ph, b["note"][0].cpu().numpy() > 0)
+            m = self.again(b, ms, m, lambda b, k, push: paint(b, st.seed + 1000 + k, push))
         y = self.voc.long(m, b["f0"])[0].float().cpu().numpy()
-        return y * _hush(b["ph"][0].cpu().numpy(), len(y)), m[0].float().cpu().numpy()
+        y = (y - buzz(y.astype(float))).astype(np.float32)
+        return y * _hush(ph, len(y), _breaths(ph, y, st.seed)), m[0].float().cpu().numpy()
 
-    def sing(self, song: Song, st: Style, lead: float = 0.8, tail: float = 1.2, steps: int = 20
-             ) -> tuple[np.ndarray, dict]:
+    def again(self, b: dict[str, torch.Tensor], ms: list[torch.Tensor], m: torch.Tensor,
+              paint: Callable[..., torch.Tensor], tries: int = 6) -> torch.Tensor:
+        """The picture m with the places sung again, into what is there, that did not come off: consonants that the ear
+        hardly knows, and vowels that are not as in the other renderings ms or are taken for another vowel.
+
+        Singers have weak consonants too, one in three by this measure, and are misheard as often as this voice. But
+        here a k may have lost its burst, or an open vowel come out closed, and one such place in a minute is what a
+        listener remembers."""
+        ph, voiced, n = b["ph"][0].cpu().numpy(), b["note"][0].cpu().numpy() > 0, m.shape[1]
+        m = m.clone()
+
+        def plain(y: torch.Tensor, lo: int, a: int, c: int) -> float:
+            """How plain the consonants from a to c and their neighbours are in y, which begins at frame lo."""
+            hi = min(n, lo + len(y) // HOP)
+            got = diction.heard(self.ear, y, voiced[lo:hi], ph[lo:hi])
+            return sum(min(r, 50) for i, _, r, _ in got
+                       if r == r and ph[lo + i] not in VOWEL + REST and a - 12 <= lo + i < c + 12)
+
+        def redo(spots: list[tuple[int, int]], size: int, push: float | None,
+                 choose: Callable[[int, torch.Tensor, torch.Tensor, int, np.ndarray], int]) -> None:
+            part = b | dict(known=torch.ones(1, n, device=m.device), heard=m.clone(),
+                            clear=torch.where(b["clear"] > 0, 255, b["clear"]))
+            for a, c in spots:
+                part["known"][:, a:c] = 0
+            xs = torch.cat([paint(part, k, push if k >= tries / 2 else None) for k in range(tries)])
+            size = min(n, size)
+            for i, (a, c) in enumerate(spots):
+                lo = max(0, min((a + c - size) // 2, n - size))
+                x = m[:, lo:lo + size].repeat(tries + 1, 1, 1)  # the first is what there is
+                x[1:, a - lo:c - lo] = xs[:, a:c]
+                ys = self.voc.long(x, b["f0"][:, lo:lo + size].expand(tries + 1, -1)).float()
+                k = choose(i, x, ys, lo, np.array([plain(y, lo, a, c) for y in ys]))
+                m[:, a:c] = x[k, a - lo:c - lo]
+
+        y = self.voc.long(m, b["f0"])[0].float()
+        weak = [i + a for i, j in diction.phrases(ph) for a, _, r, _ in diction.heard(
+            self.ear, y[i * HOP:j * HOP], voiced[i:j], ph[i:j]) if r < diction.WEAK and ph[i + a] not in VOWEL + REST]
+        spots = [(a - 3, c + 4) for a, c in _runs(~np.isin(ph, VOWEL + REST)) if any(a <= k < c for k in weak)]
+
+        def plainest(i: int, x: torch.Tensor, ys: torch.Tensor, lo: int, clear: np.ndarray) -> int:
+            """A consonant that is plainer, but not by hitting harder than it does in the other renderings."""
+            a, c = spots[i]
+            usual = torch.cat([diction.burst(y, a, c) for y in ms]).median()
+            hard = (diction.burst(x, a - lo, c - lo) - usual - 3).clamp(min=0).cpu().numpy()
+            much = clear - 5 * hard
+            return int(much.argmax()) if much.max() > much[0] + 8 else 0
+
+        if spots:  # asked for more plainly, half of the times with emphasis
+            redo(spots, 256, 2.2, plainest)
+            y = self.voc.long(m, b["f0"])[0].float()
+        them = {(a, c): torch.cat([diction.colour(x, a, c) for x in ms])
+                for a, c in diction.vowels(ph) if len(ms) > 2 and c - a < 300}
+        far = {k for k, x in them.items() if diction.astray(diction.colour(m, *k), x) > diction.STRANGE}
+        wrong = {(i + a, i + c) for i, j in diction.phrases(ph) for a, c, gap, _ in diction.mistaken(
+            self.ear, y[i * HOP:j * HOP], voiced[i:j], ph[i:j]) if gap > diction.TAKEN and c - a < 300}
+        held = sorted(far | wrong)
+
+        def truest(i: int, x: torch.Tensor, ys: torch.Tensor, lo: int, clear: np.ndarray) -> int:
+            """A vowel that is heard as itself, or at least one as in the other renderings."""
+            a, c = held[i]
+            hurt = clear < clear[0] - 8
+            if held[i] in wrong:
+                gap = np.array([next((g for u, _, g, _ in diction.mistaken(
+                    self.ear, y, voiced[lo:lo + x.shape[1]], ph[lo:lo + x.shape[1]]) if lo + u == a), 9.0) for y in ys])
+                right = np.flatnonzero((gap < 0) & ~hurt)
+                gap[hurt] = 9
+                return int(right[0]) if len(right) else int(gap.argmin()) if gap.min() < gap[0] - 0.3 else 0
+            now = diction.colour(x, a - lo, c - lo)
+            off = diction.astray(now, torch.cat((them[held[i]], now[1:])))
+            off[hurt] = 99
+            return int(off.argmin()) if off.min() < 0.7 * off[0] else 0
+
+        if held:
+            redo(held, 384, None, truest)
+        return m
+
+    def sing(self, song: Song, st: Style, lead: float = 0.8, tail: float = 1.2, steps: int = 8,
+             like: Example | None = None) -> tuple[np.ndarray, dict]:
         """The sound, and for every frame what was meant: ph, word, note, f0, loud ..."""
-        song, cuts = fold(song)
+        song, cuts = fold(rubato.free(song, st.rubato, st.seed, st.against))
         rec = plan(song, self.timing, self.tsingers, st, lead, tail)
         rec["lead"] = lead
-        b = self.performance(song, rec, st)
-        y, _ = self.sound(b, st, steps)
+        b = self.performance(song, rec, st, like=like)
+        y, _ = self.sound(b, st, steps, like)
         f = {k: v[0].cpu().numpy() for k, v in b.items() if v.ndim > 1 and v.shape[1] == rec["n"]}
         at = np.round(np.append(rec["t0"], rec["n"] / FPS) * FPS).astype(int)
         f["word"] = np.repeat(rec["word"], np.diff(at))

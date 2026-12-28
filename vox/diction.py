@@ -1,8 +1,7 @@
-"""Are the words there? The aligner listens to a rendered song and says which sounds it recognises.
+"""Are the words there? The ear listens to a rendered song and says how plainly it hears every sound.
 
-Each sound of the plan gets the best probability the aligner gives it anywhere inside its place,
-divided by what the same sound gets on average in recordings of real singers (1.0 = as clear as
-theirs). The worst syllables are listed with their time.
+Every sound of the plan is ranked among the same sound of all the singers in the recordings: 50 is as plain as
+theirs, 10 is a sound that nine in ten of them make plainer. The worst syllables are listed with their time.
 
     python -m vox.diction STEM.wav [STEM.wav ...] [--worst 10]
 
@@ -13,17 +12,21 @@ from __future__ import annotations
 
 import argparse
 import json
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 import torch
 
-from . import phones
-from .align import Aligner
-from .audio import FPS, HOP, load, mel
-from .data import Timeline
+from . import ear, phones
+from .audio import BANDS, FPS, HOP, load
 from .measure import track
 from .paths import MODELS, need
+
+QUIET = [phones.ID[phones.SIL], phones.ID[phones.BREATH]]
+STRANGE = 4  # dB; one vowel in 25 is as far from the middle of eight renderings, in some songs hardly any
+WEAK = 40  # rank under which a consonant is sung again
+TAKEN = 0.2  # by how much surer the ear may be of another vowel. One recorded vowel in six passes that, and so do ours
 
 
 def places(ph: np.ndarray) -> list[tuple[int, int]]:
@@ -31,21 +34,37 @@ def places(ph: np.ndarray) -> list[tuple[int, int]]:
     return [(int(a), int(b)) for a, b in zip(cut[:-1], cut[1:])]
 
 
-@torch.inference_mode()
-def heard(net: Aligner, m: torch.Tensor, voiced: np.ndarray, ph: np.ndarray) -> list[tuple[int, int, float, str]]:
-    """(from, to, best probability, what it sounds like most) for every sound in a row of frames."""
-    every = net(m, torch.from_numpy(voiced.astype(np.float32))[None]).softmax(-1)[0].float().numpy()
-    every[:, [phones.ID[phones.SIL], phones.ID[phones.BREATH]]] = 0  # two singers' labels mix these up with sung sounds
-    every /= every.sum(1, keepdims=True) + 1e-3
-    p = every[np.arange(len(ph)), ph]
-    p = np.convolve(np.pad(p, 1, mode="edge"), np.ones(3) / 3, "valid")
-    return [(a, b, float(p[max(0, a - 2):b + 2].max()), phones.SYMBOLS[int(every[a:b].mean(0).argmax())])
-            for a, b in places(ph)]
+@lru_cache
+def ranks() -> dict[str, np.ndarray]:
+    """For every sound how plainly it was heard in the recordings: 101 steps from the worst to the best."""
+    return {k: np.array(v) for k, v in json.loads(need(MODELS / "plain.json").read_text("utf-8")).items()}
 
 
-def phrases(ph: np.ndarray, longest: int = 700, margin: tuple[int, int] = (20, 12)) -> list[tuple[int, int]]:
-    """Stretches of a few seconds, cut in the rests: the aligner has only ever heard short clips."""
-    rest = np.isin(ph, [phones.ID[phones.SIL], phones.ID[phones.BREATH]])
+def rank(p: str, sure: float) -> float:
+    r = ranks().get(p)
+    if r is None:
+        return float("nan")
+    return float(np.searchsorted(r, sure, "left") + np.searchsorted(r, sure, "right")) / 2
+
+
+def heard(net: ear.Ear, x: torch.Tensor, voiced: np.ndarray, ph: np.ndarray) -> list[tuple[int, int, float, str]]:
+    """(from, to, rank, what it sounds like most) for every sound in a row of frames; x: their sound."""
+    v = torch.from_numpy(voiced.astype(np.float32)).to(x.device)
+    lp = ear.hear(net, x[: len(ph) * HOP], v).float().cpu().numpy()
+    out = []
+    for a, b in places(ph):
+        q = lp[max(0, 2 * a - 2):2 * b + 2]  # the plan may be a few milliseconds off
+        z = np.sort(q[:, ph[a]])[-max(1, 2 * (b - a) // 3):].mean()
+        mean = np.exp(q).mean(0)
+        mean[QUIET] = 0
+        p = phones.SYMBOLS[ph[a]]
+        out.append((a, b, rank(p, z), phones.SYMBOLS[int(mean.argmax())]))
+    return out
+
+
+def phrases(ph: np.ndarray, longest: int = 1000, margin: tuple[int, int] = (20, 12)) -> list[tuple[int, int]]:
+    """Stretches of a few seconds, cut in the rests: the ear has only ever heard so much at once."""
+    rest = np.isin(ph, QUIET)
     sung = [(a, b) for a, b in places(~rest) if not rest[a]]
     out: list[list[int]] = []
     for a, b in sung:
@@ -56,89 +75,116 @@ def phrases(ph: np.ndarray, longest: int = 700, margin: tuple[int, int] = (20, 1
     return [(max(0, a - margin[0]), min(len(ph), b + margin[1])) for a, b in out]
 
 
-def clearest(net: Aligner, tries: list[torch.Tensor], ph: np.ndarray, voiced: np.ndarray, gain: float = 0.12
-             ) -> tuple[torch.Tensor, list[int]]:
-    """Of several pictures (1, T, 128) of one song the one whose words are understood best.
+def vowels(ph: np.ndarray, least: int = 14) -> list[tuple[int, int]]:
+    """The vowels of a plan that last long enough to have a colour."""
+    return [(a, b) for a, b in places(ph) if phones.SYMBOLS[ph[a]] in phones.SYLLABIC and b - a >= least]
 
-    Another one lends a phrase only where it is much clearer (gain: mean log probability), because
-    every picture has a colour of its own.
+
+@lru_cache
+def _vowels() -> np.ndarray:
+    return np.array([phones.ID[p] for p in phones.SYLLABIC])
+
+
+def mistaken(net: ear.Ear, x: torch.Tensor, voiced: np.ndarray, ph: np.ndarray, least: int = 8
+             ) -> list[tuple[int, int, float, str]]:
+    """(from, to, how much surer the ear is of another vowel, which) for every vowel in a row of frames; x: their sound.
+    Below 0 it is heard as itself."""
+    v = torch.from_numpy(voiced.astype(np.float32)).to(x.device)
+    p, out = np.exp(ear.hear(net, x[: len(ph) * HOP], v).float().cpu().numpy()), []
+    for a, b in vowels(ph, least):
+        k = (b - a) // 4  # the middle; the ends belong to the neighbours too
+        q = p[2 * (a + k):2 * (b - k)].mean(0)
+        rest = [i for i in _vowels() if i != ph[a]]
+        other = rest[int(q[rest].argmax())]
+        out.append((a, b, float(q[other] - q[ph[a]]), phones.SYMBOLS[other]))
+    return out
+
+
+def burst(m: torch.Tensor, a: int, b: int) -> torch.Tensor:
+    """The loudest moment of a consonant above 1.2 kHz, dB, for every picture in m."""
+    high = torch.from_numpy(BANDS > 1200).to(m.device)
+    return 10 * m[:, a:b, high].float().mul(2).exp().sum(2).amax(1).log10()
+
+
+def colour(m: torch.Tensor, a: int, b: int) -> torch.Tensor:
+    """What makes a vowel, one row for every picture in m: its overtones from 300 to 3000 Hz in dB under the loudest."""
+    some = torch.from_numpy((BANDS > 300) & (BANDS < 3000)).to(m.device)
+    y = m[:, a + (b - a) // 4:b - (b - a) // 6, some].float().mean(1) * 20 / np.log(10)
+    return (y - y.amax(1, keepdim=True)).clamp(min=-40)
+
+
+def astray(x: torch.Tensor, others: torch.Tensor) -> np.ndarray:
+    """How far vowels are, in dB, from the middle of the same one in several renderings."""
+    return (x - others.quantile(0.5, 0)).square().mean(1).sqrt().cpu().numpy()
+
+
+def clearest(net: ear.Ear, tries: list[tuple[torch.Tensor, np.ndarray]], ph: np.ndarray, voiced: np.ndarray,
+             gain: float = 6.0) -> tuple[torch.Tensor, list[int]]:
+    """Of several renderings of one song, (picture, sound), the picture whose consonants are understood best.
+
+    How plain a vowel is does not count: the plainest one is that of the textbook, not that of the singer. But one that
+    is not as in the other renderings does. Another rendering lends a phrase only where it is much clearer (gain: mean
+    rank), because every picture has a colour of its own.
     """
-    quiet = [phones.ID[phones.SIL], phones.ID[phones.BREATH]]
+    silent = np.array([p in phones.SYLLABIC or i in QUIET for i, p in enumerate(phones.SYMBOLS)])
 
-    def clear(m: torch.Tensor, i: int, j: int) -> tuple[float, int]:
-        p = [p for a, _, p, _ in heard(net, m[:, i:j].float().cpu(), voiced[i:j], ph[i:j]) if ph[i + a] not in quiet]
-        return float(np.log(np.maximum(p, 0.02)).sum()), len(p)
+    def clear(x: np.ndarray, i: int, j: int) -> tuple[float, int]:
+        got = heard(net, torch.from_numpy(x[i * HOP:j * HOP]).to(net.inp.weight), voiced[i:j], ph[i:j])
+        r = [v for a, _, v, _ in got if not silent[ph[i + a]] and v == v]
+        return float(np.minimum(r, 50).sum()), len(r)  # what is plain enough need not be plainer
 
     spans, sung = phrases(ph), phrases(ph, margin=(0, 0))
-    got = np.array([[clear(m, i, j) for i, j in spans] for m in tries])  # try, phrase, (sum, sounds)
+    got = np.array([[clear(x, i, j) for i, j in spans] for _, x in tries])  # try, phrase, (sum, sounds)
+    for a, b in vowels(ph) if len(tries) > 2 else ():
+        them = torch.cat([colour(m, a, b) for m, _ in tries])
+        s = max(k for k, (i, _) in enumerate(spans) if i <= a)
+        got[astray(them, them) > STRANGE, s, 0] -= 50
     best = int(got[..., 0].sum(1).argmax())
-    out, used = tries[best].clone(), [best] * len(spans)
+    out, used = tries[best][0].clone(), [best] * len(spans)
     cut = [0, *((a[1] + b[0]) // 2 for a, b in zip(sung, sung[1:])), len(ph)]
     for s, (a, b) in enumerate(zip(cut, cut[1:])):
         k = int(got[:, s, 0].argmax())
         if got[k, s, 0] - got[best, s, 0] > gain * got[k, s, 1]:
-            out[:, a:b], used[s] = tries[k][:, a:b], k
+            out[:, a:b], used[s] = tries[k][0][:, a:b], k
     return out, used
 
 
-def aligner() -> Aligner:
-    net = Aligner().eval()
-    net.load_state_dict(torch.load(need(MODELS / "aligner.pt"), weights_only=True, map_location="cpu")["net"])
-    return net
-
-
-def usual(net: Aligner, sets: list[str], held: set[str]) -> dict[str, float]:
-    """How well each sound is recognised in clips of real singers that the voice never saw."""
-    f = MODELS / "diction.json"
-    if f.exists():
-        return json.loads(f.read_text("utf-8"))
-    tl, got = Timeline(sets), {}
-    for c in tl.clips:
-        if c["id"] in held and 300 < c["n"] < 1400:
-            q = slice(c["at"], c["at"] + c["n"])
-            x = torch.from_numpy(tl.wave(c["at"], c["n"]).astype(np.float32) / 32768)[None]
-            ph = tl.f["ph"][q].astype(int)
-            for a, _, p, _ in heard(net, mel(x)[:, :c["n"]], tl.f["voiced"][q], ph):
-                if phones.SYMBOLS[ph[a]] not in (phones.SIL, phones.BREATH):
-                    got.setdefault(phones.SYMBOLS[ph[a]], []).append(p)
-    out = {k: float(np.mean(v)) for k, v in got.items() if len(v) > 7}
-    out["*"] = float(np.mean([p for v in got.values() for p in v]))
-    f.write_text(json.dumps(out, ensure_ascii=False, indent=0), "utf-8")
-    return out
+def report(x: np.ndarray, ph: np.ndarray, word: np.ndarray, net: ear.Ear, f0: np.ndarray | None = None
+           ) -> tuple[list[tuple[int, int, float, str]], list[tuple[float, float, str]]]:
+    """Every sound of a stem with its rank, and the words from the worst to the best: mean rank, second, sounds."""
+    f0 = track(x) if f0 is None else f0
+    ph, got = ph[: min(len(ph), len(x) // HOP)], []
+    for i, j in phrases(ph):
+        s = torch.from_numpy(np.asarray(x[i * HOP:j * HOP], np.float32))
+        got += [(a + i, b + i, r, k) for a, b, r, k in heard(net, s.to(net.inp.weight.device), f0[i:j] > 0, ph[i:j])]
+    got = [g for g in got if ph[g[0]] not in QUIET and g[2] == g[2]]
+    rows = []
+    for w in range(int(word.max()) + 1):
+        q = [g for g in got if word[g[0]] == w]
+        if q:
+            rows.append((float(np.mean([min(50, g[2]) for g in q])), q[0][0] / FPS, "  ".join(
+                f"{phones.SYMBOLS[ph[a]]} {r:.0f}" + (f" ({k}?)" if r < 15 and k != phones.SYMBOLS[ph[a]] else "")
+                for a, _, r, k in q)))
+    return got, sorted(rows)
 
 
 def main() -> None:
     a = argparse.ArgumentParser()
     a.add_argument("stems", nargs="+", type=Path)
     a.add_argument("--worst", type=int, default=10)
-    a.add_argument("--voice", default="voice1")
     o = a.parse_args()
     torch.set_num_threads(6)
-    net = aligner()
-    meta = torch.load(MODELS / f"{o.voice}.pt", weights_only=True, map_location="cpu", mmap=True)
-    ref = usual(net, meta["sets"], set(meta["held"]))
+    net = ear.load("cpu")
     for f in o.stems:
         plan = np.load(f.with_suffix(".npz"))
-        ph, word = plan["ph"].astype(int), plan["word"].astype(int)
-        x = np.asarray(load(f), np.float32)
-        f0, got = track(x), []
-        for i, j in phrases(ph[:len(f0)]):
-            m = mel(torch.from_numpy(x[i * HOP:j * HOP])[None])[:, :j - i]
-            here = slice(i, i + m.shape[1])
-            got += [(a + i, b + i, p, k) for a, b, p, k in heard(net, m, f0[here] > 0, ph[here])]
-        rows, sounds = [], []
-        for w in range(word.max() + 1):
-            q = [(a, p, phones.SYMBOLS[ph[a]], other) for a, _, p, other in got if word[a] == w]
-            s = [min(1.2, p / max(.05, ref.get(k, ref["*"]))) for _, p, k, _ in q]
-            sounds += s
-            if s:
-                rows.append((float(np.mean(s)), q[0][0] / FPS, "  ".join(
-                    f"{k} {p:.2f}" + (f" ({other}?)" if x < .7 and other != k else "")
-                    for (_, p, k, other), x in zip(q, s))))
-        clear = np.mean(np.array(sounds) > .7)
-        print(f"{f.name}: {clear:.0%} of the sounds are clear; {np.mean(sounds):.2f} of a singer's")
-        for s, t, what in sorted(rows)[: o.worst]:
-            print(f"   {t:6.1f} s  {s:.2f}  {what}")
+        ph = plan["ph"].astype(int)
+        got, rows = report(np.asarray(load(f), np.float32), ph, plan["word"].astype(int), net)
+        r = np.array([g[2] for g in got])
+        vowel = np.array([phones.SYMBOLS[ph[g[0]]] in phones.SYLLABIC for g in got])
+        print(f"{f.name}: rank {r.mean():.0f} of 100 (50 is a real singer), vowels {r[vowel].mean():.0f}, consonants "
+              f"{r[~vowel].mean():.0f}; {np.mean(r < 10):.0%} of the sounds weaker than nine in ten")
+        for s, t, what in rows[: o.worst]:
+            print(f"   {t:6.1f} s  {s:3.0f}  {what}")
 
 
 if __name__ == "__main__":
