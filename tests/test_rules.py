@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import shutil
 import subprocess
-import sys
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,16 +17,12 @@ import numpy as np
 import pytest
 import torch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from songs import apres, cara, dona, jacques, show  # noqa: E402
-from vox import (  # noqa: E402
+from vox import (
     adopt,
     buzz,
     critic,
     ear,
     example,
-    lily,
     mend,
     mmconv,
     odd,
@@ -39,12 +34,17 @@ from vox import (  # noqa: E402
     rubato,
     score,
     sing,
+    slips,
     timing,
+    vocoder,
     voice,
     words,
 )
-from vox.audio import BANDS, FPS, SR, load, save  # noqa: E402
-from vox.paths import MODELS, RAW  # noqa: E402
+from vox.audio import BANDS, FPS, SR, load, save
+from vox.paths import MODELS, RAW
+from vox.stage import Piece
+
+SONGS = Path(__file__).resolve().parents[1] / "songs"
 
 spelling = pytest.mark.skipif(not all((RAW / f"lexicon/{d}.dict").exists() for d in words.DICTS.values()),
                               reason="no dictionaries here")
@@ -94,19 +94,13 @@ def test_an_unknown_word_is_an_error() -> None:
 
 @spelling
 def test_a_score_file_is_read_with_its_words() -> None:
-    s, _ = render.song(Path(cara.__file__).parent / "apres-un-reve.musicxml", "fr")
+    s, _ = render.song(SONGS / "apres/score.musicxml", "fr")
     assert "".join(p for y in s.syllables[:6] for p in y.ph).startswith("d̪ɑ̃")
     assert all(p in phones.ID for y in s.syllables for p in y.ph)
     ends = [(y, z) for y, z in zip(s.syllables, s.syllables[1:]) if y.breath]
     assert 12 < len(ends) < 22 and not any("".join(y.ph) == "kɔm" for y, _ in ends)  # nobody breathes after comme
-    by_hand = apres.song()
+    by_hand = Piece(SONGS / "apres").song("Voice")
     assert sum(x.ph != y.ph for x, y in zip(s.syllables, by_hand.syllables, strict=True)) < 8
-
-
-def test_every_song_uses_known_sounds() -> None:
-    songs = [cara.song(), *(p.song() for x in show.pieces().values() for p in x.parts.values())]
-    assert all(p in phones.ID for s in songs for y in s.syllables for p in y.ph)
-    assert set(jacques.TEXT) == {"fr", "it", "de", "en", "es", "ru", "zh"}
 
 
 def test_melisma_and_tie() -> None:
@@ -178,14 +172,6 @@ def test_a_syllable_without_a_vowel_is_hummed() -> None:
     assert [sing._core(x.split()) for x in ("s t a r", "ɴ", "h m", "k n̩")] == [2, 0, 1, 1]
     with pytest.raises(ValueError):
         sing._core(["s"])
-
-
-def test_lilypond() -> None:
-    n = lily.relative("c4 d8 e f2 | g1", "c'")
-    assert [x["midi"] for x in n] == [60, 62, 64, 65, 67]
-    assert [x["dur"] for x in n] == [1, .5, .5, 2, 4]
-    lengths = {k: sum(x["dur"] for x in cara.staff(k)) for k in ("Violin", "ViolinII", "Viola", "Soprano", "Cello")}
-    assert len(set(lengths.values())) == 1, lengths
 
 
 def test_long_rests_come_back() -> None:
@@ -275,6 +261,42 @@ def test_the_clean_take_is_kept_and_mended() -> None:
     loud = np.stack([holed, clean])
     off, level, _ = sing.best(ph, np.array([0, 30]), (np.zeros_like(loud), loud, loud - 25))
     assert level[70:80].min() == pytest.approx(-20)
+
+
+def test_two_vowels_of_a_word_are_one_line() -> None:
+    ph, word = np.repeat([phones.ID["i"], phones.ID["a"], phones.ID["e"]], 40), np.repeat([1, 1, 2], 40)
+    loud = np.full(120, -20.0)
+    loud[34:46] = loud[74:86] = -55
+    turn, noise = np.zeros(120, bool), loud - 25
+    price = sing.accidents(ph, turn, np.zeros(120), loud, word) - sing.accidents(ph, turn, np.zeros(120), loud)
+    assert price[:60].max() > 30 and price[60:].max() == 0
+    sing.mend(ph, turn, loud, noise, word)
+    assert loud[30:50].min() > -24 and loud[78:82].max() < -50  # "mia" goes on, but a word may begin anew
+
+
+def test_a_hiccup_is_found_and_what_was_asked_for_is_not() -> None:
+    ph, loud = np.full(100, phones.ID["a"]), np.full(100, -20.0)
+    loud[60:70] = -40
+    sound = loud.copy()
+    sound[30:32] = -40
+    y = np.repeat(10 ** (sound / 20), sing.HOP) * np.random.default_rng(1).choice([-1, 1], 100 * sing.HOP)
+    (a, c, much), = sing.holes(y, ph, loud)
+    assert (a, c) == (30, 32) and much == pytest.approx(20, abs=1)
+
+
+def test_slips_are_found_where_they_are() -> None:
+    ph, word, note = (np.repeat(x, [20, 40, 40, 20]) for x in (
+        [phones.ID[p] for p in (phones.SIL, "i", "a", phones.SIL)], [-1, 1, 1, -1], [0, 60, 62, 0]))
+    loud = np.where(note > 0, -20.0, -60)
+    loud[56:64] = -45  # the plan itself falls in the middle of "mia"
+    sound = loud.copy()
+    sound[80:82] = -40  # and here only the voice
+    y = np.repeat(10 ** (sound / 20), sing.HOP) * np.random.default_rng(1).choice([-1, 1], 120 * sing.HOP)
+    (there, sudden), (here, planned) = slips.breaks(y, ph, word, loud)
+    assert there in (80, 81) and sudden == pytest.approx(20, abs=1)
+    assert 56 <= here < 64 and planned == pytest.approx(25, abs=2)
+    f0 = np.where(note > 0, 440 * 2 ** ((note + 0.8 * (note == 62) - 69) / 12), 0)
+    assert slips.beside(ph, note, f0) == [(20, pytest.approx(0, abs=0.1)), (60, pytest.approx(80, abs=0.1))]
 
 
 def test_no_vowel_is_swallowed_beside_a_consonant() -> None:
@@ -581,7 +603,7 @@ def test_a_z_has_a_voice_but_not_beside_an_s() -> None:
 
 
 def test_rubato_can_be_turned_off_and_keeps_the_order() -> None:
-    s = cara.song()
+    s = Piece(SONGS / "cara").song("Rinaldo")
     assert rubato.free(s, 0) is s
     for amount in (0.4, 1.0):
         f = rubato.free(s, amount)
@@ -625,7 +647,7 @@ def test_loudness_follows_the_standard() -> None:
 @pytest.mark.skipif(not (MODELS / "time2.pt").exists(), reason="no trained timing model here")
 def test_vowels_sit_on_the_beat() -> None:
     model, singers = timing.load("time2")
-    s = dona.song()
+    s = Piece(SONGS / "dona").song("Bass")
     rec = sing.plan(s, model, singers, sing.Style(voice={"IT-Bass-1": 1.0}), lead=0.9)
     first = {}
     for t, p, w in zip(rec["t0"], rec["ph"], rec["word"]):
@@ -706,8 +728,11 @@ def test_what_did_not_come_off_is_sung_again(monkeypatch):
     monkeypatch.setattr(sing.diction, "heard", heard)
     monkeypatch.setattr(sing.diction, "mistaken", mistaken)
     s = sing.Singer.__new__(sing.Singer)
-    s.ear, s.voc = None, SimpleNamespace(long=lambda x, f0: x[..., 0].repeat_interleave(sing.HOP, 1))
-    b = dict(ph=torch.from_numpy(ph)[None], note=torch.full((1, n), 60), f0=torch.full((1, n), 262.0))
+    s.ear, s.voc = None, SimpleNamespace(
+        long=lambda x, f0: x[..., 0].repeat_interleave(sing.HOP, 1), source=lambda f0: torch.zeros(1, 1, 64 * n),
+        part=lambda x, f0, sine, a, c: x[:, a:c, 0].repeat_interleave(sing.HOP, 1))
+    b = dict(ph=torch.from_numpy(ph)[None], note=torch.full((1, n), 60), f0=torch.full((1, n), 262.0),
+             loud=torch.zeros(1, n))
     b["clear"] = torch.where(b["ph"] == phones.ID["a"], 0, 180)  # as it was asked for at first
     asked = []
 
@@ -745,6 +770,26 @@ def test_what_did_not_come_off_is_sung_again(monkeypatch):
 
     out = s.again(b, [weak], weak, hard)
     assert (out[0, s_, 0] == 45).all() and (out[0, s_, 100] == 0).all()  # plain, but not by hitting harder
+    asked.clear()
+    torn = good.clone()
+    torn[:, 100:103, 0] = 1  # the voice breaks off for a moment
+    out = s.again(b, [good] * 3, torn, paint)
+    assert asked == [[(94, 109)]] * 6 and (out[0, 94:109, 0] == 45).all() and torch.equal(out[0, 109:], good[0, 109:])
+
+
+def test_the_vocoder_hears_no_further_than_its_edge():
+    torch.manual_seed(0)
+    net, x = vocoder.Vocoder(32), torch.randn(1, 90, 128)
+    f0 = torch.full((1, 90), 220.0)
+    z = x.clone()
+    z[:, 40:44] += 1
+    y, sine = net.long(x, f0), net.source(f0)
+    assert torch.equal(y, net(x, f0)) and torch.allclose(net.long(x, f0, 32), y, atol=1e-6)
+    far = (net(z, f0) - y).abs().reshape(90, -1).amax(1)
+    e = vocoder.EDGE
+    assert not far[:40 - e].any() and not far[44 + e:].any() and far[40 - e // 2] > 0 and far[43 + e // 2] > 0
+    a, c = 40 - e, 44 + e  # so what a change does is all in here
+    assert torch.allclose(net.part(z, f0, sine, a, c), net(z, f0)[:, a * 512:c * 512], atol=1e-6)
 
 
 def test_a_clock_can_wait():
@@ -834,6 +879,9 @@ def test_the_performer_is_told_only_what_recordings_say():
     assert b["know_tech"].item() == 0  # nobody knows what the singer would do
     assert (b["n_vib"][~long] == -1).all() and (b["n_vib"][long & (b["note"] > 0)] > 0).all()
     assert b["n_vib"].max() <= 1.6  # wider than in the recordings, it would not know what to do
+    breathy = [t | 4 * (w == 2) for t, w in zip(rec["tech"], rec["word"])]  # asked for on one word only
+    one.performance(song, rec | dict(lead=0.9, tech=breathy), sing.Style(voice={"IT-Bass-1": 1.0}))
+    assert told[-1]["know_tech"].item() == 1 and set(told[-1]["tech"].unique().tolist()) >= {0, 4}
 
 
 def test_fit_sets_singers_apart_and_leaves_nobody_alone():
@@ -861,3 +909,25 @@ def test_fit_sets_singers_apart_and_leaves_nobody_alone():
     more = net.paint(b | lent, steps=2, size=n, lap=8, fit=1.0)
     towards = net.paint(b | dict(singer=torch.ones(1, n).long()), steps=2, size=n, lap=8) - nobody
     assert ((more - plain) * towards).sum() > 0
+
+
+def test_a_light_syllable_is_on_its_note():
+    vowel = np.r_[np.zeros(14, bool), np.ones(22, bool), np.zeros(4, bool), np.ones(60, bool)]
+    note = np.r_[np.full(36, 55.0), np.full(64, 63.0)]
+    off = np.r_[np.zeros(14), np.linspace(1, 5, 22), np.zeros(4), 0.3 * np.sin(np.arange(60) / 2.5)]
+    out = sing._true(off, vowel, note)
+    assert abs(np.median(out[20:30])) < 0.45 and out[35] > 3  # it still leads to the next note
+    assert np.array_equal(out[36:], off[36:]) and np.array_equal(out[:14], off[:14])  # what is right stays as it is
+
+
+def test_a_quick_note_is_the_one_that_is_written():
+    note = np.repeat([62.0, 59.0, 55.0], [30, 10, 30])  # the middle one falls short by more than two semitones
+    first = np.array([0, 30, 40])
+    off = np.zeros(70)
+    off[30:40] = [0, -1.4, -2.9, -3.5, -2.9, -1.7, -0.9, -0.2, 0.2, 0]
+    out = sing._steady(off, first, note, 0.75)
+    assert abs(np.median(out[33:37])) < 0.8 < abs(np.median(off[33:37]))
+    assert np.abs(np.diff(out)).max() < 2 * np.abs(np.diff(off)).max()  # and no jump comes of it
+    small = np.zeros(70)
+    small[30:40] = 0.15 * np.hanning(10)
+    assert np.abs(sing._steady(small, first, note, 0.75)[30:40] - small[30:40]).max() < 0.02  # what is right stays

@@ -1,0 +1,12 @@
+{
+ "title": "Dona nobis pacem",
+ "voice": "bass",
+ "language": "Latin",
+ "lang": "la",
+ "tempo": [["1", 72]],
+ "breaths": [],
+ "singers": [{"part": "Bass", "voices": ["IT-Bass-1"], "at": [0.0, 2.6], "seed": 0, "style": {"rubato": 0.35}}],
+ "hall": "chamber",
+ "wet": -3.0,
+ "lufs": -19
+}

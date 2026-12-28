@@ -15,20 +15,25 @@ sung there, if you give it with --like-words and --like-lang, makes it a little 
 phrases: 0 is a machine, about 0.4 a sober singer, 1 as free as singers get. --timing FILE.json puts a performer's
 habits of tempo, or a plan of the piece, bar by bar, in the place of both; FILE.json:0.5 is half of it. The files in
 vox/tempi were read from recordings; TEMPO.md has all that such a file can say.
+
+OUT.clock.json, beside the sound, says when every note is sung; with it film/ draws the score to the sound. For several
+voices, instruments and a hall see vox/stage.py.
 """
 
 from __future__ import annotations
 
 import argparse
-import re
+import json
 from pathlib import Path
 
 import numpy as np
 
-from . import phones, room, rubato, score, sing, tempo
+from . import room, rubato, score, sing, tempo
 from .audio import SR, save
 from .data import LANGS
 from .perform import SINGERS
+
+LEAD = 0.8  # seconds before the first beat
 
 
 def song(path: Path, lang: str, part: str | None = None, verse: str = "1", transpose: int = 0,
@@ -39,17 +44,7 @@ def song(path: Path, lang: str, part: str | None = None, verse: str = "1", trans
     notes, info = score.musicxml(path, part, verse) if part else ([], {})
     if not any(n.get("lyric") for n in notes):
         raise ValueError(f"no words under the notes of {path}" + (f", part {part}, verse {verse}" if part else ""))
-    dyn = [(q, d) for q, d in info["dynamics"] if d in score.LEVELS]
-    for n in notes:
-        text = n.get("lyric", "")
-        if text.endswith("-"):  # rends-moi
-            n["join"] = False
-        if text.startswith("["):
-            n["ph"] = score.dental(text.strip("[]").split(), lang)
-            if strange := [p for p in n["ph"] if p not in phones.ID]:
-                raise ValueError(f"{text}: no sound {strange[0]!r}; vox/phones.py has the list")
-        n["stop"] = bool(re.search(r"[,.;:!?…]\W*$", text))
-        n["dyn"] = next((d for q, d in reversed(dyn) if q <= n["q"] + 1e-6), "mf")
+    score.marked(notes, lang, info["dynamics"])
     tempi = info["tempi"] or [(0.0, 72.0)]
     if tempi[0][0] > 0:
         tempi = [(0.0, tempi[0][1]), *tempi]
@@ -61,7 +56,7 @@ def song(path: Path, lang: str, part: str | None = None, verse: str = "1", trans
         clock, notes = tempo.played(tempo.scored(notes, info, tempi), notes, timing, seed=seed)
     elif sway:
         clock = score.Clock(tempi, sway=rubato.sway(rubato.phrases(notes), sway))
-    return score.build(notes, lang, clock, transpose, hard_c), info
+    return score.build(notes, lang, clock, transpose, hard_c), info | dict(clock=clock, part=part)
 
 
 def main() -> None:
@@ -114,7 +109,7 @@ def main() -> None:
         polite.claim()
     try:
         timing = tempo.asked(o.timing) if o.timing else {}
-        s, _ = song(o.score, o.lang, o.part, o.verse, o.transpose, o.tempo, o.hard_c, o.sway, timing, o.seed)
+        s, info = song(o.score, o.lang, o.part, o.verse, o.transpose, o.tempo, o.hard_c, o.sway, timing, o.seed)
     except (KeyError, ValueError) as e:
         raise SystemExit(e.args[0]) from None
     except OSError as e:
@@ -129,8 +124,8 @@ def main() -> None:
                     vibrato=o.vibrato, life=o.life, push=o.push, fit=o.fit, takes=o.takes, tries=o.tries,
                     seed=o.seed, diction=o.diction, clean=o.clean, **(dict(rubato=o.rubato) | tempo.soloist(timing)))
     singer = sing.Singer(o.voice, o.perf, o.time, o.device)
-    if strange := [k for k in (*mix, o.manner, o.accent) if k and k not in singer.meta["singers"]]:
-        raise SystemExit(f"no singer {strange[0]}; --list names them")
+    if who := singer.unknown(st):
+        raise SystemExit(f"no singer {who}; --list names them")
     for k in mix:
         low, high, _ = singer.habits.get(k, (0, 127, None))
         if min(pitch) < low or max(pitch) > high:
@@ -139,11 +134,13 @@ def main() -> None:
     if o.like:
         from . import example
         like = example.listen(o.like, o.like_lang, o.like_words, o.device)
-    y, _ = singer.sing(s, st, steps=o.steps, like=like)
+    y, _ = singer.sing(s, st, LEAD, steps=o.steps, like=like)
+    sung = {info["part"]: score.placed(rubato.free(s, st.rubato, st.seed, st.against))}
     if o.dry:
         save(o.out, y / max(1e-9, np.abs(y).max()) * 0.8, SR)
     else:
         save(o.out, room.finish(room.stage([y], [(0.0, 2.6)], room.CHAMBER, None, -3.0)).T, SR)
+    o.out.with_suffix(".clock.json").write_text(json.dumps(score.timetable(info["clock"], info["end"], sung, LEAD)))
 
 
 if __name__ == "__main__":

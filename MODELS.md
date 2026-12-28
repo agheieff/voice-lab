@@ -40,19 +40,23 @@ VocalSet and have no manner of singing in `perf2`; `--manner` borrows another si
 | [MFA dictionaries](https://github.com/MontrealCorpusTools/mfa-models), Montreal Corpus Tools | French, German, English, Spanish and Russian words | CC BY 4.0 |
 | [SingMOS-Pro](https://github.com/South-Twilight/SingMOS), Yuxun Tang and others, 2025 | `vox.judge`; not needed to sing | MIT |
 | [Schubert Winterreise Dataset 2.1](https://zenodo.org/records/10839767), Christof Weiß and others, 2021 | when the beats come in two recordings, from which `vox/tempi/huesch-1933.json` and `fischer-dieskau-1955.json` were read; none of it is included | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
-| [*Après un rêve*](https://musescore.com/user/27638568/scores/6810863), OpenScore Lieder Corpus, transcribed by ashmoggs | `songs/apres-un-reve.musicxml` | CC0 |
-| [*Cara sposa*](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=1308), typeset by Björn Sothmann for Mutopia | `songs/cara-sposa.ly`, unchanged | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) |
-| *Cruda Amarilli* (1605), `madrigal.5.1` of the [music21](https://github.com/cuthbertLab/music21) corpus, after the edition Ut Orpheus ODH 19A | only the pitches and lengths, in `songs/cruda-amarilli.notes.json` | the file states none; the corpus warns of possible limits on commercial use |
+| [*Après un rêve*](https://musescore.com/user/27638568/scores/6810863), OpenScore Lieder Corpus, transcribed by ashmoggs | `songs/apres/score.musicxml`, unchanged | CC0 |
+| [*Cara sposa*](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=1308), typeset by Björn Sothmann for Mutopia | `songs/cara/score.musicxml`: the first part of the aria, converted; the double basses have a line of their own, and the bowing is ours | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) |
+| *Cruda Amarilli* (1605), `madrigal.5.1` of the [music21](https://github.com/cuthbertLab/music21) corpus, after the edition Ut Orpheus ODH 19A | only the pitches and lengths, in `songs/cruda/score.musicxml`; the words are laid under them anew, and notes held over a bar are tied again | the file states none; the corpus warns of possible limits on commercial use |
+| *Sumer is icumen in*, London, British Library, Harley 978, f. 11v | `songs/sumer/score.musicxml`, transcribed here | CC0 |
+| [Edwin](https://github.com/MuseScoreFonts/Edwin) 0.54, MuseScore BVBA, after C059 by URW++ | the letters of the film, in `film/fonts/`, unchanged | [SIL OFL 1.1](licenses/Edwin.txt) |
 
 Recordings, vocoder, dictionaries and weights by others are not in this repository; `vox.fetch` gets them from their
 publishers. Piano and strings on the [listening page](https://agheieff.github.io/voice-lab/) were played by MuseSounds
-in MuseScore 4. `vox/muon.py` follows the optimiser [Muon](https://github.com/KellerJordan/Muon) by Keller Jordan and
-others.
+in MuseScore 4. The film's score is engraved by [Verovio](https://www.verovio.org) (LGPL 3.0) with its font Bravura (SIL
+OFL 1.1); neither is included, uv fetches them. `vox/muon.py` follows the optimiser
+[Muon](https://github.com/KellerJordan/Muon) by Keller Jordan and others.
 
 ## Terms
 
 - **Code: MIT**, see [LICENSE](LICENSE). `vox/rmvpe.py` follows code under the Apache 2.0 licence, `vox/vocoder.py`
-  code under the MIT licence of its own authors; both texts are in [licenses](licenses).
+  code under the MIT licence of its own authors. Both texts are in [licenses](licenses), with that of the font in
+  `film/fonts/`.
 - **Models and sound samples: [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).** Name this
   repository, GTSinger, M4Singer, VocalSet and OpenVPI; no commercial use; pass on what you make from them under the
   same terms. For a commercial version, train on other recordings and use another vocoder.

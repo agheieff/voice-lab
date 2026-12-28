@@ -8,14 +8,21 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from songs import apres, cara
-from vox import beats, check_tempo, render, rubato, rubato_read, score, tempo, tempo_learn, tempo_read
+from vox import beats, check_tempo, render, rubato, rubato_read, score, stage, tempo, tempo_learn, tempo_read
 from vox.audio import save
 from vox.tempo_score import Piece
 
 HERE = Path(tempo.__file__).parent
+SONGS = HERE.parent / "songs"
+FAURE = SONGS / "apres/score.musicxml"
 
-FAURE = Path(apres.__file__).parent / "apres-un-reve.musicxml"
+
+def cara(timing: str | dict = "") -> stage.Piece:
+    """Handel's aria, with a timing on a steady pulse."""
+    p = stage.Piece(SONGS / "cara")
+    if timing:
+        p.want |= dict(timing=timing, tempo=[["1", 60]], waits={})
+    return p
 
 
 def line(bars: int = 16, sign: str = "4/4", tune: tuple = (60, 62, 64, 65), dur: float = 1.0, **more) -> Piece:
@@ -285,10 +292,11 @@ def test_performers_with_habits_are_told_apart() -> None:
 
 def test_the_dial_for_rubato_does_what_it_did() -> None:
     was = [34.3835, 39.0419, 39.4855, 40.4645, 42.388, 43.5757]  # before the habits had names
-    f = rubato.free(cara.song(), 0.7, seed=7)
+    s = cara().song("Rinaldo")
+    f = rubato.free(s, 0.7, seed=7)
     t = [y.notes[0][0] for y in f.syllables[:6]]
     assert t == pytest.approx(was, abs=1e-3)
-    same = rubato.free(cara.song(), 0.7, seed=7, voice=dict(rubato.VOICE))
+    same = rubato.free(s, 0.7, seed=7, voice=dict(rubato.VOICE))
     assert [y.notes for y in same.syllables] == [y.notes for y in f.syllables]
 
 
@@ -348,11 +356,15 @@ def test_marks_of_a_score_are_read(tmp_path: Path) -> None:
         render.song(f, "la", timing=dict(plan={"by hand": [{"note": "9:1.5", "early": 60}]}))
 
 
-def test_a_song_follows_a_timing_and_without_one_stays_as_it_was() -> None:
-    assert cara.clock()(30) == pytest.approx(cara.clock(timing=None)(30))
-    slow = dict(plan={"by hand": [{"from": 1, "to": "end", "bpm": 30}]})
-    assert cara.clock(timing=slow)(30) == pytest.approx(60)
-    assert cara.song(timing=slow).length > 1.9 * cara.song().length
+def test_a_piece_follows_a_timing() -> None:
+    slow = cara(dict(plan={"by hand": [{"from": 1, "to": "end", "bpm": 30}, {"note": "12:2", "late": 70}]},
+                     habits=dict(voice=dict(behind=9))))
+    assert slow.clock()(30) == pytest.approx(60)
+    s = slow.song("Rinaldo")
+    assert s.length > 1.9 * cara().song("Rinaldo").length and [v for y in s.syllables for v in y.late if v] == [0.07]
+    assert slow.style(slow.want["singers"][0], 0).against == dict(behind=9)
+    norris = cara("norris-1926.json:0.5").manner
+    assert norris["amount"] == 0.5 and norris["habits"] == tempo.load(HERE / "tempi/norris-1926.json")["habits"]
     assert tempo.soloist({}) == {} and tempo.soloist(dict(habits=dict(voice=dict(behind=9)), amount=0.5)) == dict(
         rubato=0.5, against=dict(behind=9))
 
@@ -388,7 +400,9 @@ def test_all_notes_of_a_score_are_read_as_they_sound() -> None:
 
 
 def test_a_recording_becomes_a_file_that_plays_like_it(tmp_path: Path) -> None:
-    when = apres.clock(timing=dict(habits=dict(phrase=dict(start=8, end=14), wander=dict(size=5))), seed=2)
+    played = stage.Piece(SONGS / "apres")
+    played.want |= dict(tempo=[["1", 60]], timing=dict(habits=dict(phrase=dict(start=8, end=14), wander=dict(size=5))))
+    when = played.clock()
     rows, end = tempo_learn.sounding(FAURE, ("Voice",))
     save(tmp_path / "a.wav", struck([tuple(n[:3]) for n in rows], when, end), beats.SR)
     p, heard = tempo_learn.heard(FAURE, tmp_path / "a.wav", without=("Voice",))
@@ -399,8 +413,9 @@ def test_a_recording_becomes_a_file_that_plays_like_it(tmp_path: Path) -> None:
 
 
 def test_the_example_of_a_plan_by_hand_does_what_it_says() -> None:
-    c = cara.clock(timing=tempo.load(Path(cara.__file__).parent / "cara-by-hand.json"))
-    beat = np.diff([c(q) for q in np.arange(cara.at(18), cara.at(23))])
+    p = cara("by-hand.json")
+    c = p.clock()
+    beat = np.diff([c(q) for q in np.arange(p.at(18), p.at(23))])
     assert beat[0] > 1.15 * beat[1]  # bar 18 begins with a long beat
     assert beat[8] < beat[9] < beat[11] and beat[11] > 1.3 * beat[12]  # and the phrase ends slowly in bar 21
-    assert c(cara.at(21, 3.5)) - c.end(cara.at(21, 3.5)) > 0.15  # with a breath
+    assert c(p.at("21:3.5")) - c.end(p.at("21:3.5")) > 0.15  # with a breath

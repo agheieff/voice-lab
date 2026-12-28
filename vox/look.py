@@ -81,7 +81,7 @@ def picture(path: str | Path, rows: list[dict], a: float = 0.0, b: float | None 
 
 
 def plan(wav: Path) -> dict | None:
-    """Sounds and notes from the plan that songs.show keeps beside a stem."""
+    """Sounds and notes from the plan that vox.stage keeps beside a stem."""
     if not wav.with_suffix(".npz").exists():
         return None
     z = np.load(wav.with_suffix(".npz"))

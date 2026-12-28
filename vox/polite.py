@@ -74,9 +74,9 @@ def claim() -> None:
         _held = open(DATA / "gpu.lock", "w")
         fcntl.flock(_held, fcntl.LOCK_EX)
     told = False
-    while others() or playing():
+    while (o := others()) or playing():
         if not told:
-            print("waiting for the graphics card, in use by", others() or "a game", flush=True)
+            print("waiting for the graphics card, in use by", o or "a game", flush=True)
             told = True
         time.sleep(10)
 

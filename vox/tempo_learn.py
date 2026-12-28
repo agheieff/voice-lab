@@ -20,7 +20,6 @@ from . import beats, phrases, score, tempo, tempo_read
 from .audio import load
 from .tempo_score import Piece
 
-STEP = dict(C=0, D=2, E=4, F=5, G=7, A=9, B=11)
 QUIET = 1.0  # seconds put before and after a recording: one that begins with the first note gives no time to find it
 SUNG = 0.5  # what a note with words, or beside one, counts: a singer is often off the beat
 
@@ -49,8 +48,7 @@ def sounding(path: str | Path, without: tuple[str, ...] = ()) -> tuple[np.ndarra
                     d = int(e.findtext("duration") or 0) / div
                     at = last if e.find("chord") is not None else q
                     if (x := e.find("pitch")) is not None:
-                        midi = 12 * (int(x.findtext("octave")) + 1) + STEP[x.findtext("step")] + up + int(
-                            float(x.findtext("alter") or 0))
+                        midi = score.midi(x) + up
                         ties = {t.get("type") for t in e.findall("tie")}
                         if "stop" in ties and midi in open_:
                             rows[open_[midi]][1] = at + d - rows[open_[midi]][0]

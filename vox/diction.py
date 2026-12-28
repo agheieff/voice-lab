@@ -5,7 +5,7 @@ theirs, 10 is a sound that nine in ten of them make plainer. The worst syllables
 
     python -m vox.diction STEM.wav [STEM.wav ...] [--worst 10]
 
-songs.show leaves the plan beside every stem (.npz).
+vox.stage leaves the plan beside every stem (.npz).
 """
 
 from __future__ import annotations

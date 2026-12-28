@@ -18,6 +18,7 @@ from .mmconv import conv1d, upconv1d
 from .paths import RAW, need
 
 RATES, KERNELS = (8, 8, 2, 2, 2), (16, 16, 4, 4, 4)
+EDGE = 16  # further than this many frames the net does not hear
 BASE = RAW / "vocoder/pc_nsf_hifigan_44.1k_hop512_128bin_2025.02/model.ckpt"
 
 
@@ -94,14 +95,17 @@ class Vocoder(nn.Module):
         return torch.tanh(self.conv_post(F.leaky_relu(x)))[:, 0]
 
     @torch.inference_mode()
-    def long(self, mel: Tensor, f0: Tensor, size: int = 1024, edge: int = 32) -> Tensor:
-        """The same for songs of any length, piece by piece: the net hears less than `edge` frames far."""
-        source, n, out = self.source(f0), mel.shape[1], []
-        for a in range(0, n, size):
-            i, j = max(0, a - edge), min(n, a + size + edge)
-            y = self(mel[:, i:j], f0[:, i:j], source[..., i * 64:j * 64])
-            out.append(y[:, (a - i) * 512:(min(n, a + size) - i) * 512])
-        return torch.cat(out, 1)
+    def long(self, mel: Tensor, f0: Tensor, size: int = 1024) -> Tensor:
+        """The same for songs of any length, piece by piece."""
+        source, n = self.source(f0), mel.shape[1]
+        return torch.cat([self.part(mel, f0, source, a, min(n, a + size)) for a in range(0, n, size)], 1)
+
+    @torch.inference_mode()
+    def part(self, mel: Tensor, f0: Tensor, source: Tensor, a: int, c: int) -> Tensor:
+        """The frames a to c of the sound of a whole song, whose sine is `source`."""
+        i, j = max(0, a - EDGE), min(mel.shape[1], c + EDGE)
+        y = self(mel[:, i:j], f0[:, i:j], source[..., i * 64:j * 64])
+        return y[:, (a - i) * 512:(c - i) * 512]
 
 
 def load(path: Path | None = None, device: str = "cuda", train: bool = False) -> Vocoder:

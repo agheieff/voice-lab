@@ -10,7 +10,8 @@ from dataclasses import dataclass
 from functools import lru_cache
 
 import numpy as np
-from scipy.signal import butter, fftconvolve, sosfilt, sosfiltfilt
+from scipy.ndimage import minimum_filter1d
+from scipy.signal import butter, fftconvolve, oaconvolve, sosfilt, sosfiltfilt
 
 from .audio import SR
 
@@ -175,3 +176,18 @@ def finish(x: np.ndarray, loud: float = -19.0, peak: float = -1.0) -> np.ndarray
     k = min(SR // 2, x.shape[1] // 4)
     x[:, -k:] *= np.cos(np.linspace(0, np.pi / 2, k)) ** 2
     return x * min(10 ** ((loud - loudness(x)) / 20), 10 ** (peak / 20) / np.abs(x).max())
+
+
+def tame(x: np.ndarray, loud: float, peak: float = -1.0, ms: float = 30.0) -> tuple[np.ndarray, np.ndarray]:
+    """`loud` LUFS after all, where a few moments forbid it: these are turned down, for some 60 ms each. The sound, and
+    by which factor every sample of it was."""
+    k, down = int(ms / 1000 * SR), np.ones(x.shape[1])
+    for _ in range(4):
+        if (less := loud - loudness(x)) < 0.1:
+            break
+        x = x * 10 ** (less / 20)
+        need = np.minimum(1, 10 ** (peak / 20) / np.maximum(np.abs(x).max(0), 1e-9))
+        need = np.pad(minimum_filter1d(need, 2 * k + 1), k, mode="edge")
+        need = np.minimum(1, oaconvolve(need, np.hanning(2 * k + 1) / k, "valid"))
+        x, down = x * need, down * need
+    return x, down

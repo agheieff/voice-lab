@@ -13,3 +13,6 @@ jobs:
       - run: uv sync --extra cpu
       - run: uv run --no-sync ruff check .
       - run: uv run --no-sync pytest -q tests
+      # the film: Skia wants two libraries of the system, and film.py names its packages itself
+      - run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends ffmpeg libegl1 libgl1
+      - run: uv run --no-project --with pytest --with-requirements film/film.py pytest -q tests/test_film.py

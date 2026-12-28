@@ -10,6 +10,7 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 import torch
+from scipy.ndimage import median_filter
 
 from . import diction, ear, perform, phones, rubato, timing, vocoder, voice
 from .audio import BANDS, FPS, HOP, SR, bright, mel
@@ -20,6 +21,7 @@ from .pack import TECH, label_frames
 from .paths import MODELS
 from .rmvpe import fill
 from .score import Song
+from .vocoder import EDGE
 
 
 @dataclass
@@ -43,6 +45,7 @@ class Style:
     clean: bool = False  # after an example: as in a dry studio, not as the example was recorded
     takes: int = 8  # performances to choose from, phrase by phrase
     tries: int = 1  # renderings of the chosen one, of which the clearest is kept
+    again: int = 6  # and how often a place that did not come off is then sung again
     seed: int = 0
 
 
@@ -249,7 +252,8 @@ def plan(song: Song, model: timing.Timing, singers: list[str], st: Style, lead: 
     pitches: dict[int, set[int]] = {}
     for w, midi in zip(rec["word"], rec["pitch"]):
         pitches.setdefault(w, set()).add(midi)
-    tech = [0 if w < 0 else max(0, st.tech) | GLISSANDO * (len(pitches[w]) > 1) for w in rec["word"]]
+    asked = {x.word: x.tech for x in reversed(s)}  # by the first syllable of a word
+    tech = [0 if w < 0 else max(0, st.tech) | asked[w] | GLISSANDO * (len(pitches[w]) > 1) for w in rec["word"]]
     # one number per sung note, so that repeated pitches inside a word stay one note
     rec |= dict(kind=[2 if w >= 0 else 1 for w in rec["word"]], notedur=[0] * m, tech=tech, guess=[0] * m,
                 n=int(total * FPS))
@@ -328,25 +332,29 @@ def _smooth(off: np.ndarray, note: np.ndarray) -> np.ndarray:
 
 
 def _steady(off: np.ndarray, first: np.ndarray, note: np.ndarray, tune: float, room: float = 0.25,
-            widest: float = 0.8) -> np.ndarray:
+            widest: float = 0.8, quick: float = 0.4) -> np.ndarray:
     """Keep a note where it is written: part of its mean error goes, and slow wandering inside it is
     held to `room` semitones, as a singer may well leave a long note for a while but should not.
     Vibrato keeps its shape but no more than `widest` semitones either side. The way into a note and
-    the way to the next one stay as they are.
+    the way to the next one stay as they are. Quick notes are kept within `quick` semitones.
     """
     out = off.copy()
     for a, e in zip(first, np.append(first[1:], len(off))):
         n = e - a
-        if not note[a] or n < 15:
+        if not note[a] or n < 5:
             continue
         x, t = off[a:e], np.arange(n)
+        near = np.clip(np.minimum((t + 1) / 4, (n - t) / 4), 0, 1)
+        if n < 15:  # a quick note may lean on its neighbours, but it is the one that is written
+            mid = float(np.median(x[n // 4:n - n // 4]))
+            out[a:e] = x - near * (mid - quick * np.tanh(mid / quick))
+            continue
         last = e == len(off) or not note[e]  # before a breath there is nothing to slide to
         inside = slice(min(8, n // 4), n - min(4, n // 6))
         slow = _blur(x, 9, min(27, n // 2)) if n > 34 else _blur(x, 5, n // 3)
         mid = float(np.median(slow[inside]))
         away = (n + 1 - t) / 3 if last else (n - min(4, n // 6) - t) / min(12, n // 4)
         ease = np.sin(0.5 * np.pi * np.clip(np.minimum((t - min(6, n // 5)) / min(14, n // 3), away), 0, 1)) ** 2
-        near = np.clip(np.minimum((t + 1) / 4, (n - t) / 4), 0, 1)
         wave = x - _blur(x, 6, min(18, n // 2))
         size = np.sqrt(2 * _blur((wave * ease) ** 2, 8, min(24, n // 2)) + 1e-9)
         x = x - ease * wave * (1 - np.minimum(1, widest / size))
@@ -354,6 +362,22 @@ def _steady(off: np.ndarray, first: np.ndarray, note: np.ndarray, tune: float, r
         give = room if n > 34 else 2.5 * room
         out[a:e] = x - tune * mid * near - ease * (drift - give * np.tanh(drift / give)) - (1 - tune) * ease * (
             mid - room * np.tanh(mid / room))
+    return out
+
+
+def _true(off: np.ndarray, vowel: np.ndarray, note: np.ndarray, most: float = 0.4) -> np.ndarray:
+    """No vowel further than `most` semitones from its note. A light syllable between two high notes may be on its way
+    to the second one from the beginning; with its consonants it is right on average, but it is the vowel that is heard.
+    It still slides, only around the note that is written."""
+    out = off.copy()
+    cut = np.flatnonzero(np.r_[True, (note[1:] != note[:-1]) | (vowel[1:] != vowel[:-1]), True])
+    for a, e in zip(cut[:-1], cut[1:]):
+        n = e - a
+        if vowel[a] and note[a] and n > 5:
+            mid = float(np.median(off[a + n // 4:e - n // 4]))
+            if abs(mid) > most:
+                t = np.arange(n)
+                out[a:e] -= np.clip(np.minimum((t + 1) / 4, (n - t) / 4), 0, 1) * (mid - most * np.tanh(mid / most))
     return out
 
 
@@ -398,10 +422,28 @@ def edges(ph: np.ndarray, loud: np.ndarray) -> list[tuple[np.ndarray, float]]:
     return out
 
 
-def accidents(ph: np.ndarray, turn: np.ndarray, off: np.ndarray, loud: np.ndarray) -> np.ndarray:
+def seams(ph: np.ndarray, word: np.ndarray, loud: np.ndarray) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Where two vowels meet inside a word, as in "mia": the frames beside the seam, and how loud they are at least.
+    There the level falls by less than 4 dB in nineteen of twenty recorded ones."""
+    out = []
+    cut = np.flatnonzero(np.r_[True, (ph[1:] != ph[:-1]) | (word[1:] != word[:-1]), True])
+    vowel = np.isin(ph, VOWEL)
+    for a, i, b in zip(cut[:-2], cut[1:-1], cut[2:]):
+        if vowel[a] and vowel[i] and word[a] == word[i] and min(i - a, b - i) > 3:
+            u, v = max(a, i - 16), min(b, i + 16)
+            left, right = np.percentile(loud[u:i], 60), np.percentile(loud[i:v], 60)
+            t = np.arange(max(u, (a + i) // 2), min(v, (i + b + 1) // 2))  # how they begin and end is another matter
+            out.append((t, np.interp(t, [i - 4, i + 4], [left, right]) - 3))
+    return out
+
+
+def accidents(ph: np.ndarray, turn: np.ndarray, off: np.ndarray, loud: np.ndarray,
+              word: np.ndarray | None = None) -> np.ndarray:
     """What nobody wants to hear in a take, as a price per frame (roughly dB)."""
     vowel = np.isin(ph, VOWEL)
     cost = 0.4 * np.maximum(0, np.abs(_blur(off, 5, 15)) - 0.9) * vowel  # far from the note
+    for t, least in seams(ph, word, loud) if word is not None else ():
+        cost[t[len(t) // 2]] += max(0, (least - loud[t]).max())
     for _, i, _, depth in sags(vowel, ph, turn, loud):
         cost[i] += depth
     for t, level in edges(ph, loud):  # a vowel that is swallowed after a consonant, or before one
@@ -410,8 +452,8 @@ def accidents(ph: np.ndarray, turn: np.ndarray, off: np.ndarray, loud: np.ndarra
     return cost
 
 
-def mend(ph: np.ndarray, turn: np.ndarray, loud: np.ndarray, noise: np.ndarray) -> None:
-    """Fill what level holes are left inside vowels and at their edges; in place."""
+def mend(ph: np.ndarray, turn: np.ndarray, loud: np.ndarray, noise: np.ndarray, word: np.ndarray | None = None) -> None:
+    """Fill what level holes are left inside vowels, at their edges and between two of a word; in place."""
     vowel = np.isin(ph, VOWEL)
 
     def lift(here: np.ndarray, least: np.ndarray) -> None:
@@ -425,6 +467,8 @@ def mend(ph: np.ndarray, turn: np.ndarray, loud: np.ndarray, noise: np.ndarray) 
             lift(here, np.interp(here, [left, right], [loud[left], loud[right]]) - 1.5)
     for t, level in edges(ph, loud):
         lift(t, level + BESIDE[:len(t)])
+    for t, least in seams(ph, word, loud) if word is not None else ():
+        lift(t, least)
 
 
 def _near(ph: np.ndarray, loud: np.ndarray, a: int, c: int) -> tuple[float, int]:
@@ -529,8 +573,9 @@ def phrases(ph: np.ndarray) -> list[tuple[int, int]]:
 
 
 def best(ph: np.ndarray, first: np.ndarray, takes: tuple[np.ndarray, np.ndarray, np.ndarray],
-         note: np.ndarray | None = None, wave: float | None = None) -> list[np.ndarray]:
-    """The cleanest take of every phrase. takes: pitch offset, loudness and noise, one row per take.
+         note: np.ndarray | None = None, wave: float | None = None, word: np.ndarray | None = None) -> list[np.ndarray]:
+    """The cleanest take of every phrase. takes: pitch offset, loudness and noise, one row per take. word: whose word
+    every frame belongs to.
 
     The straightest take has the fewest accidents. So, if the notes are given, only that half of the takes is asked
     whose vibrato is nearest to what is usual among them in this phrase, or as much wider or narrower as it takes to
@@ -539,7 +584,7 @@ def best(ph: np.ndarray, first: np.ndarray, takes: tuple[np.ndarray, np.ndarray,
     turn = np.zeros(len(ph), bool)
     turn[first] = True
     since = np.arange(len(ph)) - first[np.cumsum(turn) - 1]
-    cost = np.array([accidents(ph, turn, off, loud) for off, loud, _ in zip(*takes)])
+    cost = np.array([accidents(ph, turn, off, loud, word) for off, loud, _ in zip(*takes)])
     out = [np.zeros(len(ph)) for _ in takes]
     much = 1.0
     if note is not None and wave is not None:
@@ -564,7 +609,24 @@ def best(ph: np.ndarray, first: np.ndarray, takes: tuple[np.ndarray, np.ndarray,
         k = some[price[some].argmin()]
         for y, x in zip(out, takes):
             y[a:c] = x[k, a:c]
-    mend(ph, turn, out[1], out[2])
+    mend(ph, turn, out[1], out[2], word)
+    return out
+
+
+def holes(y: np.ndarray, ph: np.ndarray, loud: np.ndarray, least: float = 8.0) -> list[tuple[int, int, float]]:
+    """Places inside vowels where the sound y drops out though nothing of the kind was asked for: from, to, by how many
+    dB. A hundredth of a second of it is heard as a hiccup."""
+    n = min(len(ph), len(y) // HOP)
+    level = 10 * np.log10((y[: n * HOP].reshape(n, HOP).astype(float) ** 2).mean(1) + 1e-9) - loud[:n]
+    out = []
+    for a, c in _runs(np.isin(ph[:n], VOWEL) & (loud[:n] > -45)):
+        if c - a < 14:
+            continue
+        x = level[a:c]
+        lack = median_filter(x, min(41, (c - a) // 2 * 2 - 1), mode="nearest") - x
+        for i, j in _runs(lack > least / 2):
+            if i > 2 and j < c - a - 2 and lack[i:j].max() > least:
+                out.append((a + i, a + j, float(lack[i:j].max())))
     return out
 
 
@@ -619,6 +681,10 @@ class Singer:
         w = sum(mix.values())
         return sum(table[names.index(k)] * v / w for k, v in mix.items())[None, None]
 
+    def unknown(self, st: Style) -> str:
+        """The first name in it that the voice does not know."""
+        return next((k for k in (*st.voice, st.manner, st.accent) if k and k not in self.meta["singers"]), "")
+
     def frames(self, rec: dict, lang: str, st: Style) -> dict[str, torch.Tensor]:
         lab = label_frames(rec, rec["n"])
         # deep inside a long note the ends are out of sight: in the recordings, whatever is labelled as
@@ -653,7 +719,8 @@ class Singer:
         if wave is None:
             wave = like.swing() if shown[0] else self.habits.get(manner, [None])[-1]
         zeros = torch.zeros(1, n, device=self.dev)
-        flags = dict(know_tech=torch.full((1,), float(st.tech >= 0 and shown[0] is None), device=self.dev))
+        marked = st.tech >= 0 or bool((b["tech"].long() & ~GLISSANDO).any())  # said for all of it, or for single notes
+        flags = dict(know_tech=torch.full((1,), float(marked and shown[0] is None), device=self.dev))
         # in the recordings only longer notes have a width of vibrato (perform.summarise), it is hardly ever above 1.6,
         # and it varies from note to note by a third; the performer adds a part of that itself
         long, most = np.diff(np.append(first, n)) >= perform.STEADY, 1.6 if st.vibrato is None else 2.0
@@ -701,8 +768,10 @@ class Singer:
             plan_ |= dict(n_loud=torch.from_numpy(ask[which].astype(np.float32))[None].to(self.dev),
                           know_level=torch.ones(1, device=self.dev))
             off, loud, noise = sung()
-        off, loud, noise = best(b["ph"][0].cpu().numpy(), first, (off, loud, noise), note, wave)
+        word = np.repeat(rec["word"], np.diff(np.round(np.append(rec["t0"], n / FPS) * FPS).astype(int)))
+        off, loud, noise = best(b["ph"][0].cpu().numpy(), first, (off, loud, noise), note, wave, word)
         off = _steady(_smooth(off, note), first, note, st.tune, widest=max(0.8, st.vibrato or 0))
+        off = _true(off, vowel, note)
         f0 = np.where(note > 0, 440 * 2 ** ((note + off - 69) / 12), 0).astype(np.float32)
         ph = b["ph"][0].cpu().numpy()
         loud = np.where(ph == phones.ID[phones.SIL], np.minimum(loud, -58), loud)
@@ -760,7 +829,8 @@ class Singer:
                 self.ear = ear.load(self.dev)
             heard = [(x, self.voc.long(x, b["f0"])[0].float().cpu().numpy()) for x in ms]
             m, _ = diction.clearest(self.ear, heard, ph, b["note"][0].cpu().numpy() > 0)
-            m = self.again(b, ms, m, lambda b, k, push: paint(b, st.seed + 1000 + k, push))
+            if st.again:
+                m = self.again(b, ms, m, lambda b, k, push: paint(b, st.seed + 1000 + k, push), st.again)
         y = self.voc.long(m, b["f0"])[0].float().cpu().numpy()
         y = (y - buzz(y.astype(float))).astype(np.float32)
         return y * _hush(ph, len(y), _breaths(ph, y, st.seed)), m[0].float().cpu().numpy()
@@ -768,7 +838,8 @@ class Singer:
     def again(self, b: dict[str, torch.Tensor], ms: list[torch.Tensor], m: torch.Tensor,
               paint: Callable[..., torch.Tensor], tries: int = 6) -> torch.Tensor:
         """The picture m with the places sung again, into what is there, that did not come off: consonants that the ear
-        hardly knows, and vowels that are not as in the other renderings ms or are taken for another vowel.
+        hardly knows, vowels that are not as in the other renderings ms or are taken for another vowel, and vowels that
+        break off for a moment.
 
         Singers have weak consonants too, one in three by this measure, and are misheard as often as this voice. But
         here a k may have lost its burst, or an open vowel come out closed, and one such place in a minute is what a
@@ -790,14 +861,18 @@ class Singer:
             for a, c in spots:
                 part["known"][:, a:c] = 0
             xs = torch.cat([paint(part, k, push if k >= tries / 2 else None) for k in range(tries)])
-            size = min(n, size)
+            size, now = min(n, size), self.voc.long(m, b["f0"]).float()
+            f0, sine = b["f0"].expand(tries + 1, -1), self.voc.source(b["f0"]).expand(tries + 1, -1, -1)
             for i, (a, c) in enumerate(spots):
                 lo = max(0, min((a + c - size) // 2, n - size))
-                x = m[:, lo:lo + size].repeat(tries + 1, 1, 1)  # the first is what there is
-                x[1:, a - lo:c - lo] = xs[:, a:c]
-                ys = self.voc.long(x, b["f0"][:, lo:lo + size].expand(tries + 1, -1)).float()
-                k = choose(i, x, ys, lo, np.array([plain(y, lo, a, c) for y in ys]))
-                m[:, a:c] = x[k, a - lo:c - lo]
+                x = m.repeat(tries + 1, 1, 1)  # the first is what there is
+                x[1:, a:c] = xs[:, a:c]
+                u, v = max(lo, a - EDGE), min(lo + size, c + EDGE)  # elsewhere all of them sound the same
+                ys = now[:, lo * HOP:(lo + size) * HOP].repeat(tries + 1, 1)
+                ys[:, (u - lo) * HOP:(v - lo) * HOP] = self.voc.part(x, f0, sine, u, v).float()
+                k = choose(i, x[:, lo:lo + size], ys, lo, np.array([plain(y, lo, a, c) for y in ys]))
+                m[:, a:c] = x[k, a:c]
+                now[:, u * HOP:v * HOP] = ys[k, (u - lo) * HOP:(v - lo) * HOP]
 
         y = self.voc.long(m, b["f0"])[0].float()
         weak = [i + a for i, j in diction.phrases(ph) for a, _, r, _ in diction.heard(
@@ -839,6 +914,19 @@ class Singer:
 
         if held:
             redo(held, 384, None, truest)
+        loud = b["loud"][0].cpu().numpy()
+        torn = holes(self.voc.long(m, b["f0"])[0].float().cpu().numpy(), ph, loud)
+
+        def whole(i: int, x: torch.Tensor, ys: torch.Tensor, lo: int, clear: np.ndarray) -> int:
+            """The rendering that goes on through the place where the others stop."""
+            a, c, _ = torn[i]
+            gap = [max((d for u, v, d in holes(y, ph[lo:lo + x.shape[1]], loud[lo:lo + x.shape[1]], 2.0)
+                        if u + lo < c + 6 and v + lo > a - 6), default=0.0) for y in ys.cpu().numpy()]
+            gap = np.array(gap) + 9 * (clear < clear[0] - 8)
+            return int(gap.argmin()) if gap.min() < gap[0] - 3 else 0
+
+        if torn:
+            redo([(max(0, a - 6), min(n, c + 6)) for a, c, _ in torn], 256, None, whole)
         return m
 
     def sing(self, song: Song, st: Style, lead: float = 0.8, tail: float = 1.2, steps: int = 8,

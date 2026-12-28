@@ -15,9 +15,10 @@ By hand beats the recording, the recording beats the habit. All of it is one JSO
 ```sh
 python -m vox.render song.musicxml out.wav --lang it --timing vox/tempi/norris-1926.json
 python -m vox.render song.musicxml out.wav --lang it --timing my.json:0.5          # half as much of it
-python -m songs.cara out vox/tempi/norris-1926.json                                # the strings, on the same clock
-python -m songs.show out cara --timing vox/tempi/norris-1926.json                  # and the voice with them
 ```
+
+For a whole piece it stands in `piece.json`, as `"timing": "norris-1926.json"`, and voices and instruments follow the
+same clock (`vox/stage.py`).
 
 ```python
 from vox import score, sing, tempo
@@ -31,7 +32,7 @@ style = sing.Style(voice={"IT-Bass-1": 1}, **({"rubato": 0.6} | tempo.soloist(ma
 
 ## The file
 
-Every part may be missing. A name that does not exist is an error. `songs/cara-by-hand.json` is a plan for an aria.
+Every part may be missing. A name that does not exist is an error. `songs/cara/by-hand.json` is a plan for an aria.
 
 ```json
 {

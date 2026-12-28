@@ -1,0 +1,28 @@
+{
+ "title": "Cruda Amarilli",
+ "from": "Fifth Book of Madrigals, 1605",
+ "by": "Claudio Monteverdi",
+ "words": "Giovanni Battista Guarini",
+ "voice": "five voices",
+ "language": "Italian",
+ "lang": "it",
+ "pitch": -5,
+ "tempo": [
+  ["1", 84], ["8", 84], ["9", 88], ["12", 80], ["14", 72], ["16", 74], ["20", 82], ["25", 70], ["26", 76], ["28", 92],
+  ["33", 96], ["37", 92], ["38", 84], ["42", 92], ["43", 108], ["46", 112], ["47", 104], ["48", 92], ["52", 86],
+  ["56", 84], ["62", 80], ["64", 74], ["66", 60], ["67", 48]
+ ],
+ "breaths": [],
+ "loud": [["1", "mf"]],
+ "style": {"rubato": 0.0, "vibrato": 0.3},
+ "singers": [
+  {"part": "Canto", "voices": ["IT-Soprano-1"], "at": [-1.3, 2.8], "seed": 10},
+  {"part": "Quinto", "voices": ["FR-Tenor-1"], "accent": "IT-Bass-1", "at": [1.35, 2.8], "seed": 11},
+  {"part": "Alto", "voices": ["DE-Soprano-1"], "accent": "IT-Soprano-1", "at": [-0.65, 2.55], "seed": 12},
+  {"part": "Tenor", "voices": ["DE-Tenor-1"], "accent": "IT-Bass-1", "at": [0.7, 2.55], "seed": 13},
+  {"part": "Basso", "voices": ["IT-Bass-2"], "at": [0.0, 2.45], "seed": 14, "gain": 1}
+ ],
+ "hall": "chamber",
+ "wet": 1.5,
+ "lufs": -19
+}

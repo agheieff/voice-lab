@@ -9,7 +9,7 @@ third nearest recorded one of the same sound, in the same surroundings, at about
 Joints. The sharpest step and the sharpest bend of pitch, level and breath where two sounds or notes meet, and their
 place among the singer's own: 50 is usual, 98 is a jump, 2 is dull.
 
-    python -m vox.odd out/stems/cara-rinaldo.wav --set it --singer IT-Soprano-1 [--worst 20] [--picture odd.png]
+    python -m vox.odd songs/cara/stems/Rinaldo-1.wav --set it --singer IT-Soprano-1 [--worst 20] [--picture odd.png]
 """
 
 from __future__ import annotations

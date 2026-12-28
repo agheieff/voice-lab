@@ -25,7 +25,7 @@ cd voice-lab
 uv sync --extra cpu            # with a graphics card: see below
 source .venv/bin/activate
 python -m vox.fetch            # models, vocoder and dictionaries, 0.5 GB
-python -m vox.render songs/apres-un-reve.musicxml out.wav --lang fr --singer FR-Tenor-1 --transpose -10
+python -m vox.render songs/apres/score.musicxml out.wav --lang fr --singer FR-Tenor-1 --transpose -10
 ```
 
 With a graphics card on Linux, install with `uv sync` (NVIDIA, 3 GB) or `uv sync --extra rocm` (AMD, 6 GB) instead, and
@@ -155,17 +155,33 @@ python -m vox.render song.musicxml out.wav --lang it --voice voice2-anna --perf 
 
 All of this is for one voice alone, without instruments, and only for singers who have agreed.
 
-## The pieces of the listening page
+## A whole piece: several voices, instruments, a film
 
-They are in `songs/`. This sings them again:
+A folder with a score and a `piece.json` becomes a recording. One is there to begin with, *Sumer is icumen in*, a round
+of the thirteenth century for six voices:
 
 ```sh
-python -m songs.show out apres cruda cara jacques dona --takes 16 --tries 6 --device cuda
-python -m songs.tour out --tries 6 --device cuda
+python -m vox.stage look songs/sumer                                 # what the singers will read
+python -m vox.stage sing songs/sumer --device cuda                   # every voice dry in stems/, then all in mix.wav
+uv run --script film/film.py whole songs/sumer sumer.mp4             # the score rolls to it
 ```
 
-Piano and strings are not included; without them the voice sings alone. MuseScore 4 plays them if it has the MuseSounds
-instruments: `python -m songs.apres out`, `python -m songs.cara out`, before `songs.show`.
+Without a card add `--takes 1 --tries 1`, which leaves more slips: the six voices then took 29 minutes with four threads
+of a Ryzen 9 7900X that was busy with other work.
+
+`piece.json` says who sings what, in which manner and from where, the tempo, breaths, loudness, instruments and hall.
+All it can hold is listed at the head of [`vox/stage.py`](vox/stage.py). A change of places or levels needs only
+`vox.stage mix`. `vox.stage band` has MuseScore 4 play the instruments, which needs its MuseSounds; without
+`band.wav` the voices sing alone. The [film](film/README.md) needs ffmpeg but no graphics card, and is also made of a
+single line from `vox.render`.
+
+The pieces of the listening page are in `songs/` in the same form. This sings them again:
+
+```sh
+python -m vox.stage band songs/apres songs/cara                      # piano and strings, if MuseScore is there
+python -m vox.stage sing songs/{apres,cruda,cara,jacques,dona} --takes 16 --tries 6 --device cuda
+python -m songs.tour out --tries 6 --device cuda                     # one phrase in ten voices
+```
 
 ## How it works
 
@@ -186,8 +202,8 @@ score + words ──► plan ──► performance ──► mel picture ──�
 Vibrato, scoops, closures and breaths are learnt, not written as rules. A few rules choose and correct (`sing.py`): of
 several takes of a phrase the cleanest is kept, slow drift inside a held note is limited, a d or g hums where the
 language wants it although the recorded singers leave that out, no vowel is swallowed beside a consonant, and breaths
-are as loud as in the recordings. With `--tries`, a consonant that is hard to hear, or a vowel unlike the same one in
-the other renderings, is sung again into what is there.
+are as loud as in the recordings. With `--tries`, a consonant that is hard to hear, a vowel unlike the same one in the
+other renderings, or one that breaks off for a moment, is sung again into what is there.
 
 ## How close it is
 

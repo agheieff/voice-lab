@@ -1,0 +1,20 @@
+{
+ "title": "Frère Jacques",
+ "voice": "seven voices, seven languages",
+ "lang": {"Français": "fr", "Italiano": "it", "Deutsch": "de", "Русский": "ru", "Español": "es", "English": "en", "中文": "zh"},
+ "tempo": [["1", 104]],
+ "breaths": [],
+ "loud": [["1", "mf"]],
+ "style": {"rubato": 0.0},
+ "singers": [
+  {"part": "Français", "voices": ["FR-Soprano-1"], "at": [-1.65, 2.5], "seed": 40, "style": {"bel": 0}},
+  {"part": "Italiano", "voices": ["IT-Bass-1"], "at": [-1.1, 2.4], "seed": 41},
+  {"part": "Deutsch", "voices": ["DE-Soprano-1"], "at": [-0.55, 2.3], "seed": 42},
+  {"part": "Русский", "voices": ["RU-Alto-1"], "at": [0.0, 2.2], "seed": 43, "style": {"bel": 0}},
+  {"part": "Español", "voices": ["ES-Bass-1"], "at": [0.55, 2.3], "seed": 44, "style": {"bel": 0}},
+  {"part": "English", "voices": ["EN-Alto-1"], "at": [1.1, 2.4], "seed": 45, "style": {"bel": 0}},
+  {"part": "中文", "voices": ["ZH-Tenor-1"], "at": [1.65, 2.5], "seed": 46, "style": {"bel": 0}}
+ ],
+ "hall": "chamber",
+ "lufs": -19
+}

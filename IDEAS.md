@@ -25,12 +25,12 @@ Size: **S** an evening, **M** some days, **L** weeks. Last looked through on 28 
 ## Scores
 
 5. **What `vox/score.py` does not read (S to M).** Repeats and voltas, further verses, grace notes, trills and mordents,
-   more than one voice on a staff. *Done when* a file from MuseScore sings like it looks, with a small test
-   file for each.
+   more than one voice on a staff. Until then somebody has to write out what is sung in a second file, `sung.musicxml`
+   (see `vox/stage.py`). *Done when* a file from MuseScore sings like it looks, with a small test file for each.
 6. **Other formats (M).** MIDI with lyrics, UTAU (`.ust`), OpenUtau (`.ustx`), Synthesizer V (`.svp`), Vocaloid
    (`.vsqx`), in and out.
 7. **Inside other programs (L).** A plugin for MuseScore 4, a renderer for OpenUtau, a script for Reaper. `vox.render`
-   is the command they would call.
+   is the command they would call for one line, `vox.stage` for a whole piece.
 
 ## Listening and measuring
 
@@ -40,9 +40,9 @@ Size: **S** an evening, **M** some days, **L** weeks. Last looked through on 28 
 9. **Are the words understood? (S)** The ear that chooses the renderings also judges them, which flatters. Try speech
    recognisers from outside on sung recordings and on these voices, and find one that is fair to singing.
 10. **What do choirs do? (M)** How far apart are singers of one part in pitch, in time, in their vowels, and does it
-    change with the music? Dagstuhl ChoirSet, ESMUC Choir Dataset and Cantoría have singers on microphones of their
-    own. Ours are spread by hand (`songs/`, `rubato`, `Style.vibrato`). *Done when* there are numbers, with the script
-    that found them.
+    change with the music? Dagstuhl ChoirSet, ESMUC Choir Dataset and Cantoría have singers on microphones of their own.
+    Ours are spread by hand (`rubato`, `vibrato` and `at` in `piece.json`). *Done when* there are numbers, with the
+    script that found them.
 11. **What does each singer do well? (S)** Range, weak vowels, weak consonants of the 58 voices, as a table and a page
     to listen to, so that one need not try them all.
 
@@ -69,6 +69,17 @@ Size: **S** an evening, **M** some days, **L** weeks. Last looked through on 28 
     account; Gradio is enough. No voices of people who have not agreed.
 18. **A mark in the sound (M).** Synthetic singing should be recognisable as such later on. Metadata in the files is the
     easy half, a mark that survives an MP3 the hard one.
+
+## Pieces and films
+
+19. **More pieces (S each).** A folder like `songs/sumer`: music in the public domain, a score you made yourself or one
+    under CC0, with a `piece.json`. Nothing has to be programmed. *Done when* somebody has listened to the mix and
+    written down what is still wrong.
+20. **Instruments without MuseScore (M).** `vox/accompany.py` has MuseScore 4 play them with MuseSounds, on the clock of
+    the singers. Wanted: a free way that runs on every computer, with SFZ or SoundFont sounds. *Done when* `vox.stage
+    band` needs no other program.
+21. **The film elsewhere (S each).** `film/` was made on Linux. Wanted: macOS, where nobody has tried it; Windows, which
+    has no `fork`; upright for a telephone; repeats; more than ten staves.
 
 ## How to send it
 

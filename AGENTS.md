@@ -14,29 +14,32 @@ data and the commands behind the models. [MODELS.md](MODELS.md): whose work is i
   (published by others), `sets/` (recordings packed for training). Git leaves it out. `.gitignore` names what goes in,
   not what stays out, so a new kind of file needs a line there.
 - `pytest -q tests` and `ruff check .` need no graphics card. Tests that need models or dictionaries skip themselves
-  until these are fetched.
+  until these are fetched. The film's need its packages, and skip themselves in this environment:
+  `uv run --no-project --with pytest --with-requirements film/film.py pytest tests/test_film.py`.
 
 ## Where things are
 
 | Files | What |
 | --- | --- |
 | `vox/words.py`, `phones.py` | spelling to sounds; the inventory of sounds, one for all languages |
-| `vox/score.py`, `lily.py` | notes, words, tempo, dynamics, breaths; MusicXML and simple LilyPond |
+| `vox/score.py` | notes, words, tempo, dynamics, breaths, from MusicXML; the clock |
 | `vox/tempo.py`, `tempo_score.py`, `phrases.py`, `tempo_hand.py` | when every beat comes: habits, what of a score they look at, and what is said by hand; [TEMPO.md](TEMPO.md) |
 | `vox/tempo_learn.py`, `beats.py`, `tempo_read.py`, `rubato_read.py` | the same from recordings: the clock of one, a performer's habits, a singer's against the beat |
 | `vox/tempi/` | six performers and their average |
 | `vox/rubato.py` | how the voice moves against the beat; `sway`, the plain dial without a file |
 | `vox/sing.py` | the whole chain, and every correction made by rule |
 | `vox/timing.py`, `perform.py`, `voice.py`, `vocoder.py`, `nets.py` | the networks |
-| `vox/room.py`, `accompany.py` | hall and mixing; instruments through MuseScore |
 | `vox/render.py` | command line for one MusicXML line |
+| `vox/stage.py` | the same for a whole piece: a folder with a score and `piece.json`, whose keys its head explains |
+| `vox/room.py`, `accompany.py` | hall and mixing; instruments through MuseScore |
 | `vox/example.py`, `mend.py` | a recording: read it as sounds, notes and curves, borrow its voice, change a word in it, clean it, let another voice sing it |
 | `vox/adopt.py` | learn a singer from minutes of recordings |
 | `vox/ear.py` | hears which sound is sung; makes the labels, and reads recordings |
 | `vox/fetch.py`, `pack.py`, `data.py`, `spoil.py`, `train_voice.py`, `muon.py` | data and training; `align.py` is the recogniser before `ear.py`, only needed for VocalSet |
-| `vox/critic.py`, `diction.py`, `consonants.py`, `odd.py`, `measure.py`, `look.py`, `check.py`, `check_perform.py`, `check_tempo.py`, `realness.py`, `judge.py` | measuring |
+| `vox/critic.py`, `diction.py`, `consonants.py`, `odd.py`, `slips.py`, `measure.py`, `look.py`, `check.py`, `check_perform.py`, `check_tempo.py`, `realness.py`, `judge.py` | measuring |
 | `vox/audio.py`, `buzz.py`, `rmvpe.py`, `mmconv.py`, `polite.py`, `paths.py` | sound files and mel pictures; the vocoder's hum taken out; pitch; fast convolutions on AMD cards; one program at a time on the card; where `data/` is |
-| `songs/` | the pieces of the listening page; `songs.show` keeps every voice as a dry stem, with its plan beside it (`.npz`) |
+| `songs/` | folders for `vox.stage`: *Sumer is icumen in* and the pieces of the listening page. It leaves every voice there as a dry stem, with its plan beside it (`.npz`) |
+| `film/` | the score rolls to the sound; [film/README.md](film/README.md). Its packages are named in `film.py`, not in `pyproject.toml` |
 
 ## Checking a change
 
@@ -46,15 +49,16 @@ be proven.
 | Question | Command | Published version |
 | --- | --- | --- |
 | Is the voice told from a singer? | `python -m vox.critic voice2 --device cuda`, also with `--gap` | right for 64 of 100 pairs, 58 with `--gap`; 50 is guessing |
-| Are the words there? | `python -m vox.diction out/stems/*.wav` | Handel 51, Fauré 48, the bass alone 59, where 50 is the middle recorded sound; at most 2 % weaker than nine in ten |
-| Does it move like a singer? | `python -m vox.measure out/stems/dona-solo.wav` | wander 0.30, rate 5.2, extent 0.42, swell 0.61, shimmer 2.1 |
+| Are the words there? | `python -m vox.diction songs/*/stems/*.wav` | Handel 51, Fauré 48, the bass alone 59, where 50 is the middle recorded sound; at most 2 % weaker than nine in ten |
+| Did it slip anywhere? | `python -m vox.slips songs/*/stems/*.wav` | 5 breaks in 19 minutes of vowels; 16 of 1395 vowels more than 60 cents beside their note |
+| Does it move like a singer? | `python -m vox.measure songs/dona/stems/Bass-1.wav` | wander 0.30, rate 5.2, extent 0.42, swell 0.61, shimmer 2.1 |
 | Do habits of tempo say something about a performer? | `vox.check_tempo`, on pieces that several performers recorded | [TEMPO.md](TEMPO.md) |
-| Is each consonant as in recordings? | `python -m vox.consonants out/stems/cara-*.wav --sets it --singers IT-Soprano-1` | |
-| Which single places are unlike them? | `python -m vox.odd out/stems/cara-*.wav --set it --singer IT-Soprano-1` | beyond 95 of 100 recorded ones: 1 % of the vowels, 12 % of the consonants |
+| Is each consonant as in recordings? | `python -m vox.consonants songs/cara/stems/*.wav --sets it --singers IT-Soprano-1` | |
+| Which single places are unlike them? | `python -m vox.odd songs/cara/stems/*.wav --set it --singer IT-Soprano-1` | beyond 95 of 100 recorded ones: 1 % of the vowels, 12 % of the consonants |
 | How near is the voice alone? | `python -m vox.check voice2 --task plain --n 24 --push 1 --diction 0.7 --steps 8 --sets it de fr --device cuda` | far 2.6, 5.8 dB, colour 2.3 dB; recordings through the vocoder 1.2, 2.7, 0.8 |
 | How well does it copy an unknown voice, or fill a gap? | the same with `--task example gap` | far 2.6 and 1.4 |
 | And the performer? | `python -m vox.check_perform perf2` | |
-| What does it look like? | `python -m vox.look out.png out/stems/dona-solo.wav` | |
+| What does it look like? | `python -m vox.look out.png songs/dona/stems/Bass-1.wav` | |
 
 The stems of the published version were sung with `--takes 16 --tries 6 --device cuda`. More than 8 steps, a push or more
 heat brought the voice no nearer to the recordings, by `vox.critic` as well as by `vox.check`. `critic`, `consonants`,
@@ -81,6 +85,8 @@ was heard, and by whom.
 - **One place in a minute is what a listener remembers.** An open vowel came out closed, an s hummed like a z, a vowel
   began a tenth of a second late, each in one rendering of several and in no average. Look for the farthest places, not
   for the mean, and compare several renderings of the same place with each other.
+- **High notes are less plain, in recordings too.** Between D5 and G5 `IT-Soprano-1` has rank 39 by `vox.diction`,
+  between C4 and E♭4 55; `DE-Soprano-1` 10 and 49. So compare the ranks of two versions at the same pitch only.
 - **The ear has the singers' accent.** What a [d] is, it learnt from them. That most of them begin a phrase with a
   voiceless one, and *je* like *chez*, is right to it. So compare with the language as well, not only with the
   recordings; `HUMMED`, `DRY` and `_hum` in `sing.py` came from that.
@@ -123,10 +129,10 @@ Most of them we work on ourselves. What others could take up is in [IDEAS.md](ID
 1. **The performer** was trained for an hour and is told little: the sounds, the notes and how wide the vibrato is to be,
    but not the beat, the stress of a syllable, the punctuation or what the words mean. A small network told its curves
    from the singers' own in 74 of 100 pairs, by the pitch alone in 68; from loudness or breath alone it could not.
-2. **Rules in place of learning.** In `sing.py`, `mend`, `edges` and `_steady` repair what the performer gets wrong,
-   holes in vowels, swallowed beginnings and wandering notes; `_hum`, `_draw`, `DRY`, `FIRST`, `LEAN` and `_sharpen` what
-   the recorded singers do but the language does not want, or what the labels get wrong. Native singers would make most
-   of them unnecessary.
+2. **Rules in place of learning.** In `sing.py`, `mend`, `edges`, `seams`, `_steady` and `_true` repair what the
+   performer gets wrong, holes in vowels and between two of them, swallowed beginnings, wandering and missed notes;
+   `_hum`, `_draw`, `DRY`, `FIRST`, `LEAN` and `_sharpen` what the recorded singers do but the language does not want, or
+   what the labels get wrong. Native singers would make most of them unnecessary.
 3. **Classical singing** makes up a small part of the data: 20 of GTSinger's 81 hours, by six singers, and VocalSet,
    which is mostly exercises.
 4. **Russian** is the least clear. It has one singer.

@@ -1,0 +1,31 @@
+{
+ "title": "Sumer is icumen in",
+ "from": "Reading Abbey, about 1260",
+ "voice": "six men",
+ "language": "Middle English",
+ "lang": "en",
+ "tempo": [["1", 138]],
+ "breaths": [],
+ "loud": {
+  "Pes 1": [["1", "mp"], ["15", "mf"], ["28", "f"]],
+  "Pes 2": [["1", "mp"], ["15", "mf"], ["28", "f"]],
+  "*": [["1", "mf"], ["15", "f"]]
+ },
+ "style": {"rubato": 0.0, "vibrato": 0.12, "fit": 1.0},
+ "singers": [
+  {"part": "Voice 1", "voices": [{"EN-Tenor-1": 1, "IT-Bass-1": 1.3}], "manners": ["IT-Bass-1"], "at": [-1.7, 2.8],
+   "seed": 11},
+  {"part": "Voice 2", "voices": [{"EN-Tenor-1": 1, "FR-Tenor-1": 1.3}], "manners": ["FR-Tenor-1"], "at": [-0.75, 2.8],
+   "seed": 21},
+  {"part": "Voice 3", "voices": [{"EN-Tenor-1": 1, "DE-Tenor-1": 1.3}], "manners": ["DE-Tenor-1"], "at": [0.75, 2.8],
+   "seed": 31},
+  {"part": "Voice 4", "voices": [{"EN-Tenor-1": 1, "M4-Tenor-1": 1.3}], "manners": ["EN-Tenor-1"], "at": [1.7, 2.8],
+   "seed": 41},
+  {"part": "Pes 1", "voices": [{"EN-Tenor-1": 1, "IT-Bass-2": 1.3}], "manners": ["IT-Bass-1"], "at": [-0.35, 3.6],
+   "seed": 61, "gain": -1.0},
+  {"part": "Pes 2", "voices": [{"EN-Tenor-1": 1, "ES-Bass-1": 1.3}], "manners": ["IT-Bass-1"], "at": [0.35, 3.6],
+   "seed": 71, "gain": -1.0}
+ ],
+ "hall": "church",
+ "wet": -2.0
+}
