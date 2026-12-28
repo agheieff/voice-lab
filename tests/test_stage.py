@@ -205,6 +205,22 @@ def test_the_pedal_changes_with_the_bass() -> None:
     assert seen == [["start", "C", "C", "change", "D", "D"], ["change", "D", "D", "D", "change", "E", "stop"]]
 
 
+@pytest.mark.parametrize("wrapper", [False, True])
+def test_musescore_executable_or_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wrapper: bool) -> None:
+    exe = str(tmp_path / "Music Editor.exe")
+    source, out = tmp_path / "a score.musicxml", tmp_path / "a score.wav"
+    command = ["wrapper", "-a", "two words"] if wrapper else [exe]
+    monkeypatch.setenv("MUSESCORE", 'wrapper -a "two words"' if wrapper else exe)
+    monkeypatch.setattr(accompany.shutil, "which", lambda name: name if name == command[0] else None)
+
+    def run(args: list[str], **kwargs) -> None:
+        assert args == [*command, "--sound-profile", "MuseSounds", "-o", str(out.resolve()), str(source.resolve())]
+        out.write_bytes(b"export")
+
+    monkeypatch.setattr(accompany.subprocess, "run", run)
+    accompany.export(source, out)
+
+
 def test_without_musescore_the_voices_sing_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
                                                  capsys: pytest.CaptureFixture) -> None:
     monkeypatch.setenv("MUSESCORE", "no-such-musescore --quiet")

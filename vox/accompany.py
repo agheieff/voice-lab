@@ -194,9 +194,14 @@ def _prepare(source: Path, rows: list[dict], clock: score.Clock, by: int, loud: 
 
 def export(source: Path, out: Path) -> None:
     """What MuseScore makes of a score, by the ending of `out`: a sound file or another kind of score."""
-    cmd = shlex.split(os.environ.get("MUSESCORE", "mscore"))
-    if not shutil.which(cmd[0]):
-        raise FileNotFoundError(f"no {cmd[0]!r} here; let $MUSESCORE be the command that starts MuseScore 4")
+    program = os.environ.get("MUSESCORE", "").strip() or "mscore"
+    # A Windows executable path can contain spaces and backslashes. Try it whole before splitting a command.
+    if exe := shutil.which(program):
+        cmd = [exe]
+    else:
+        cmd = shlex.split(program)
+        if not shutil.which(cmd[0]):
+            raise FileNotFoundError(f"no {cmd[0]!r} here; let $MUSESCORE be the command that starts MuseScore 4")
     subprocess.run([*cmd, "--sound-profile", "MuseSounds", "-o", str(out.resolve()), str(source.resolve())], check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if not out.is_file() or not out.stat().st_size:
