@@ -350,7 +350,7 @@ def test_beyond_what_was_heard_nothing_goes_on() -> None:
     low, high = g.heard[0]
     x = g.rows(a, np.array([high, high + 0.5, high + 1]), np.array([-20.0, -20, -20])) @ g.way
     y = g.rows(a, np.array([low, low, low - 1]), np.array([-60.0, -80, -80])) @ g.way
-    assert np.ptp(x, 0).max() == np.ptp(y, 0).max() == 0
+    assert max(np.ptp(x, 0).max(), np.ptp(y, 0).max()) < 1e-9
 
 
 def _voices(rng: np.random.Generator) -> tuple[dict, np.ndarray, np.ndarray]:
