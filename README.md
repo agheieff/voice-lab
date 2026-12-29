@@ -34,8 +34,24 @@ Radeon RX 9060 XT. Without a card every minute of music takes about half an hour
 cores: this song took 45 minutes with four threads of a Ryzen 9 7900X that was busy with other work. `--takes 2` is
 quicker and leaves more slips.
 
-Made and tested on Linux, on that card and on a processor. NVIDIA cards, macOS and Windows should work but have not
-been tried.
+On Windows, skip the activation line and use `uv run --no-sync python` in place of `python`. The `cpu` extra selects
+CPU builds. For NVIDIA, install CUDA builds of PyTorch and torchaudio in the project environment. If the following
+prints `True`, add `--device cuda` when singing.
+
+```powershell
+uv run --no-sync python -c "import torch; print(torch.cuda.is_available())"
+```
+
+For the instruments, `MUSESCORE` can be the full path to the MuseScore 4 executable, including spaces.
+
+| System | PyTorch | Score | Time to sing | Peak allocated by PyTorch |
+| --- | --- | --- | --- | --- |
+| Windows 11, GTX 1660 SUPER (6 GiB) | 2.10.0+cu128 | 6 s, one voice | 6.64 s | 850 MiB |
+
+This was a short check with other work on the card, using an existing Python 3.12 environment. EN-Alto-1 sang eight
+quarter notes on “la” at 80 bpm with s02, one take, one try, eight steps and seed 42. The time is the median of three
+calls to `Singer.sing` after one warm-up, with CUDA synchronized before and after each call. It includes the lead and tail
+(8 s of sound in all) and excludes loading the models, the room and writing the file. macOS remains untested.
 
 ## Your own music
 
