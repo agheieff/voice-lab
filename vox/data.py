@@ -15,6 +15,7 @@ import torch
 from .audio import FPS, HOP
 from .pack import FRAME
 from .paths import SETS
+from .phones import SYLLABIC, SYMBOLS
 
 LANGS = ["it", "de", "fr", "es", "en", "ru", "ja", "ko", "zh", "la"]
 
@@ -24,6 +25,7 @@ class Timeline:
 
     def __init__(self, names: list[str]) -> None:
         self.names = names
+        self.apart = None  # vox.apart.Apart: some of the singing again, as it was taken out of an orchestra
         self.files, self.clips, parts, base = [], [], {k: [] for k in FRAME}, 0
         self.readers = ThreadPoolExecutor(4)
         self._wave_locks = [threading.Lock() for _ in names]
@@ -100,16 +102,31 @@ class Timeline:
         rest = sum(v for s, v in much.items() if s not in new)
         return weight | {s: weight.get(s, 1.0) * rest / (len(new) * much[s]) for s in new if rest}
 
+    def runs(self) -> np.ndarray:
+        """Frames of every clip in fast runs: the pitch, without its vibrato, goes on moving by more than a whole tone
+        in a fifth of a second for longer than a glide takes. By ear: the labels leave most runs out."""
+        vowel = np.array([p in SYLLABIC for p in SYMBOLS])[self.f["ph"]] & (self.f["voiced"] > 0)
+        semi = np.r_[0, np.cumsum(np.where(vowel, 12 * np.log2(np.maximum(self.f["f0"], 20)), 0), dtype=np.float64)]
+        there, k = np.r_[0, np.cumsum(vowel)], 15  # frames, one wave of a vibrato: its mean before and after
+        go = np.zeros(self.n + 1, bool)
+        go[k:self.n + 1 - k] = (there[2 * k:] - there[:-2 * k] == 2 * k) & (
+            np.abs(semi[2 * k:] - 2 * semi[k:-k] + semi[:-2 * k]) > 1.7 * k)
+        edge = np.flatnonzero(np.diff(go, prepend=False))
+        a, b = edge[::2], edge[1::2]
+        a, b = a[b - a > 0.35 * FPS], b[b - a > 0.35 * FPS]
+        begin = np.array([c["at"] for c in self.clips])
+        return np.bincount(np.searchsorted(begin, a, "right") - 1, b - a, len(begin))
+
     def windows(self, size: int, weight: dict[str, float] | None = None, held: set[str] = frozenset()
                 ) -> tuple[np.ndarray, np.ndarray]:
-        """Start frames that may be drawn and their probabilities, clip by clip."""
-        at, p = [], []
+        """Start frames that may be drawn and their probabilities, clip by clip. weight: of singers, and of clips."""
+        at, p, weight = [], [], weight or {}
         for c in self.clips:
             end = self.end(c) - size
             if c["id"] in held or c["at"] > end:
                 continue
             at.append((c["at"], min(c["n"], end - c["at"] + 1)))
-            p.append(c["n"] * (weight or {}).get(c["singer"], 1.0))
+            p.append(c["n"] * weight.get(c["singer"], 1.0) * weight.get(c["id"], 1.0))
         return np.array(at), np.array(p) / np.sum(p)
 
     def window(self, starts: list[int], size: int, keys: tuple[str, ...], sound: bool = True
@@ -130,9 +147,10 @@ class Timeline:
 
     def batches(self, size: int, batch: int, seed: int, keys: tuple[str, ...], sound: bool = True,
                 weight: dict[str, float] | None = None, held: set[str] = frozenset(),
-                ahead: int = 6, pairs: int = 0) -> Iterator[dict[str, torch.Tensor]]:
+                ahead: int = 6, pairs: int = 0, apart: range = range(0), device: str = "cuda"
+                ) -> Iterator[dict[str, torch.Tensor]]:
         """Random windows. The first `pairs` rows of a batch begin with something else by the same singer; cut says
-        how many frames of it."""
+        how many frames of it. Of the rows `apart` some are there twice, see vox.apart.Apart.some."""
         at, p = self.windows(size, weight, held)
         held_mask = np.ones(self.n, bool)
         for c in self.clips:
@@ -169,14 +187,15 @@ class Timeline:
                 rows = at[rng.choice(len(at), batch, p=p)]
                 s = [int(a + rng.integers(max(1, n))) for a, n in rows]
                 lay = [pair(rng, a) if i < pairs else [(a, size)] for i, a in enumerate(s)]
-                b = self.pieces(lay, keys, sound)
+                more = self.apart.some(rng, size, apart, lay) if self.apart and apart else {}
+                b = self.pieces(lay, keys, sound) | more
                 b["use"] = torch.from_numpy(np.stack([np.concatenate([held_mask[a:a + n] for a, n in r]) for r in lay]))
                 b["cut"] = torch.tensor([r[0][1] if len(r) > 1 else 0 for r in lay])
-                q.put({k: v.pin_memory() for k, v in b.items()})
+                q.put({k: v if device == "cpu" else v.pin_memory() for k, v in b.items()})
 
         threading.Thread(target=work, daemon=True).start()
         while True:
-            yield {k: v.cuda(non_blocking=True) for k, v in q.get().items()}
+            yield {k: v.to(device, non_blocking=True) for k, v in q.get().items()}
 
 
 def seconds(frames: int) -> float:

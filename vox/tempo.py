@@ -5,7 +5,7 @@ A manner is a small table of habits with units a conductor would use (HABITS). I
 what a recording says about single beats and what is asked for by hand (vox/tempo_hand.py). How the soloist lies
 against that clock is a habit too, "voice", but lives in vox/rubato.py.
 
-    manner = asked("vox/tempi/norris-1926.json")
+    manner = asked("vox/tempi/operetta-1926.json")
     when = clock(piece(notes, bars, [(0, 96)]), manner, amount={"phrase": 1.5}, seed=3)      # a score.Clock
 
 Inside, everything is added up as logarithms of the tempo, so the order does not matter; a percent is a hundredth of it.
@@ -118,11 +118,12 @@ def _notes(p: Piece, q: np.ndarray) -> dict[str, np.ndarray]:
 
 
 def share(amount: float | dict, name: str) -> float:
-    """How much of a habit is wanted: one number for all, or by name, with "all" for the others."""
+    """How much of a habit is wanted: one number for all, or by name, with "all" for the others. Nobody gets the whole
+    tempo of a performer (pace) without asking for it by name."""
     if isinstance(amount, dict):
         if strange := set(amount) - set(HABITS) - {"all", "voice"}:
             raise ValueError(f"no habit {sorted(strange)[0]!r}; there are: {', '.join(HABITS)}, voice")
-        return float(amount.get(name, amount.get("all", 0.0 if name == "pace" else 1.0)))
+        return float(amount.get(name, 0.0 if name == "pace" else amount.get("all", 1.0)))
     return 0.0 if name == "pace" else float(amount)
 
 

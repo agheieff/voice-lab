@@ -61,7 +61,7 @@ def main() -> None:
         y, f = g.sing(phrase(shift), st, lead=0.5, tail=0.8, steps=o.steps)
         save(o.out / f"stems/tour-{k}.wav", y, SR, "FLOAT")
         np.savez_compressed(o.out / f"stems/tour-{k}.npz", **{q: f[q] for q in PLAN})
-        y = room.stage([y * 10 ** ((-24 - room.loudness(y)) / 20)], [(0.0, 2.6)], room.CHAMBER, None, -3.0)
+        y = room.stage([y * 10 ** ((-24 - room.loudness(y)) / 20)], [(0.0, 2.6)], "chamber", None, -3.0)
         y = y[:, : int(11.2 * SR)]
         y[:, -SR // 2:] *= np.cos(np.linspace(0, np.pi / 2, SR // 2)) ** 2
         parts.append(y)

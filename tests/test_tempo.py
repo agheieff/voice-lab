@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from vox import beats, check_tempo, render, rubato, rubato_read, score, stage, tempo, tempo_learn, tempo_read
+from vox import beats, check_tempo, phrases, render, rubato, rubato_read, score, stage, tempo, tempo_learn, tempo_read
 from vox.audio import save
 from vox.tempo_score import Piece
 
@@ -264,6 +264,13 @@ def test_habits_are_read_back() -> None:
     assert np.abs(np.diff(a[:, 1]) - np.diff(b[:, 1])).mean() < 0.05
 
 
+def test_a_few_bars_are_enough_for_a_clock() -> None:
+    p = line(2)
+    rows = play(p, dict(wander=dict(size=5.0, beats=4.0)), 1)
+    manner = tempo_learn.learnt([(p, np.column_stack([rows, np.ones(len(rows))]))])
+    assert [t for _, t in manner["plan"]["clock"]] == pytest.approx(rows[:-1, 1], abs=0.01)
+
+
 def test_the_whole_tempo_is_read_against_others() -> None:
     pieces = [line() for _ in range(4)]
     for p, t in zip(pieces, (60, 90, 120, 160)):
@@ -291,8 +298,10 @@ def test_performers_with_habits_are_told_apart() -> None:
 # the soloist
 
 def test_the_dial_for_rubato_does_what_it_did() -> None:
-    was = [34.3835, 39.0419, 39.4855, 40.4645, 42.388, 43.5757]  # before the habits had names
-    s = cara().song("Rinaldo")
+    was = [34.3835, 38.9782, 39.4211, 40.3855, 42.388, 43.4822]  # before the habits had names
+    p = cara()
+    p.want["lean"] = []
+    s = p.song("Rinaldo")
     f = rubato.free(s, 0.7, seed=7)
     t = [y.notes[0][0] for y in f.syllables[:6]]
     assert t == pytest.approx(was, abs=1e-3)
@@ -363,8 +372,8 @@ def test_a_piece_follows_a_timing() -> None:
     s = slow.song("Rinaldo")
     assert s.length > 1.9 * cara().song("Rinaldo").length and [v for y in s.syllables for v in y.late if v] == [0.07]
     assert slow.style(slow.want["singers"][0], 0).against == dict(behind=9)
-    norris = cara("norris-1926.json:0.5").manner
-    assert norris["amount"] == 0.5 and norris["habits"] == tempo.load(HERE / "tempi/norris-1926.json")["habits"]
+    half = cara("operetta-1926.json:0.5").manner
+    assert half["amount"] == 0.5 and half["habits"] == tempo.load(HERE / "tempi/operetta-1926.json")["habits"]
     assert tempo.soloist({}) == {} and tempo.soloist(dict(habits=dict(voice=dict(behind=9)), amount=0.5)) == dict(
         rubato=0.5, against=dict(behind=9))
 
@@ -419,3 +428,66 @@ def test_the_example_of_a_plan_by_hand_does_what_it_says() -> None:
     assert beat[0] > 1.15 * beat[1]  # bar 18 begins with a long beat
     assert beat[8] < beat[9] < beat[11] and beat[11] > 1.3 * beat[12]  # and the phrase ends slowly in bar 21
     assert c(p.at("21:3.5")) - c.end(p.at("21:3.5")) > 0.15  # with a breath
+
+
+# what a review found
+
+def test_a_lean_is_as_long_as_it_says_whatever_the_freedom() -> None:
+    def longer(lean: float, amount: float, seed: int = 1, many: int = 16) -> float:
+        """By how much more the seventh note of 1 s lasts than without a lean."""
+        notes = [dict(q=float(i), dur=1.0, midi=60 + i % 4, lyric="la") for i in range(many)]
+        s = [score.build([n | dict(lean=x * (n["q"] == 6)) for n in notes], "la", score.Clock([(0, 60)]))
+             for x in (0, lean)]
+        a, b = (np.array(score.placed(rubato.free(x, amount, seed)))[:, 1:] for x in s)
+        assert b[-1, 1] == pytest.approx(a[-1, 1], abs=0.15) and (np.diff(b[:, 0]) > 0.3).all()  # it is given back
+        return float(np.diff(b[6])[0] - np.diff(a[6])[0])
+
+    for amount in (0, 0.5, 1):
+        for lean in (0.3, 1.0):
+            assert np.mean([longer(lean, amount, seed) for seed in range(8)]) == pytest.approx(lean, abs=0.06), amount
+    assert longer(-0.3, 0) == pytest.approx(-0.3, abs=0.04)
+
+
+def test_a_gradual_tempo_stays_gradual_under_a_timing(tmp_path: Path) -> None:
+    def bars(timing: dict) -> list[float]:
+        p = cara()
+        p.want |= dict(tempo=[["1", 60], ["5", 120], ["7", 80, "step"]], waits={}, phrases=[], timing=timing)
+        c = p.clock()
+        return [p.map.bars[k][1] * 60 / (c(p.map.bars[k + 1][0]) - c(p.map.bars[k][0])) for k in range(8)]
+
+    plain = bars({})
+    assert plain[0] < plain[1] < plain[2] < plain[3] < 120 == pytest.approx(plain[5]) and plain[6] == pytest.approx(80)
+    assert bars(dict(habits=dict(hold=dict(seconds=1.0)))) == pytest.approx(plain, rel=0.003)
+
+
+def test_the_whole_tempo_does_not_change_with_all_the_other_habits() -> None:
+    assert tempo.share({"all": 1, "phrase": 1.5}, "pace") == 0 == tempo.share(1.0, "pace")
+    assert tempo.share({"all": 0.5}, "phrase") == 0.5 and tempo.share({"all": 0, "pace": 0.7}, "pace") == 0.7
+
+
+def test_bars_may_be_added_up_and_have_the_same_number(tmp_path: Path) -> None:
+    assert (phrases.beat("3+2/8"), phrases.full("3+2/8"), phrases.beat("3+3/8")) == (0.5, 2.5, 1.5)
+    head = "<attributes><divisions>2</divisions><time><beats>3+2</beats><beat-type>8</beat-type></time></attributes>"
+    note = ("<note><pitch><step>C</step><octave>5</octave></pitch><duration>1</duration><voice>1</voice>"
+            "<lyric><text>la</text></lyric></note>")
+    bars = "".join(f"<measure number='{n}'>{head * (not i)}{note * 5}</measure>" for i, n in enumerate((1, 2, 2, 3, 2)))
+    f = tmp_path / "score.musicxml"
+    f.write_text("<score-partwise><part-list><score-part id='P'><part-name>V</part-name></score-part></part-list>"
+                 f"<part id='P'>{bars}</part></score-partwise>", "utf-8")
+    s, info = render.song(f, "la", timing=dict(habits=dict(phrase=dict(end=5))))
+    assert info["numbers"] == ["1", "2", "2b", "3", "2c"] and len(s.syllables) == 25
+    p = stage.Piece(tmp_path)
+    assert [p.at(x) for x in ("2", "2b", "2c:2")] == [2.5, 5, 10.5] and p.named(5.5) == "2b:2"
+
+
+def test_a_clock_goes_on_after_a_thousand_bars() -> None:
+    c = score.Clock([(0, 60), (4100, 120)], end=4200)
+    assert (c(4000), c(4100), c(4200), c(5000)) == pytest.approx((4000, 4100, 4150, 4550))
+    assert score.Clock([(0, 60)])(9000) == pytest.approx(9000) and score.Clock([(0, 60)]).quarter(9000) == 9000
+
+
+def test_what_is_typed_goes_before_what_the_timing_says() -> None:
+    timing = dict(habits=dict(voice=dict(behind=9)), amount=0.8)
+    assert render.free({"timing"}, 0.35, timing) == dict(rubato=0.8, against=dict(behind=9))
+    assert render.free({"timing", "rubato"}, 0.0, timing) == dict(rubato=0.0, against=dict(behind=9))
+    assert render.free(set(), 0.35, {}) == dict(rubato=0.35)

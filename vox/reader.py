@@ -24,7 +24,7 @@ from .audio import BANDS, NFFT, WINDOWS, mel
 from .data import Timeline
 from .nets import Block, sinusoid
 from .paths import MODELS
-from .spoil import age, spoil
+from .wear import draw, wear
 
 SIZE = 512
 BESIDE = (("e", "ɛ"), ("o", "ɔ"), ("s", "z"), ("ts", "dz"), ("ts|", "dz|"))  # Italian labels mix these up
@@ -69,6 +69,7 @@ def slips(net: Reader, same: Tensor, b: dict[str, Tensor], real: Tensor, use: Te
     """A loss for the voice: by how much its picture shows a sound less plainly than the recording did. Where the
     singer was not plain either nothing is asked, so it is never paid for more than singers do."""
     ph = b["ph"].long()
+    use = use if use.ndim == 2 else use.mean(-1)
     with torch.no_grad():
         want = share(net(real, b["f0"]), ph, same).clamp(min=-3)
     w = use * (~torch.isin(ph, torch.tensor([phones.ID[phones.SIL], phones.ID[phones.BREATH]], device=ph.device)))
@@ -123,8 +124,8 @@ def learn(names: list[str], steps: int, lr: float, batch: int = 32) -> None:
             print(i, "held-out", exam(net, tl, held, same), flush=True)
         b = next(feed)
         w = b["wave"].float() / 32768
-        w[::5] = age(w[::5], dice)
-        w[1::5] = spoil(w[1::5], dice)
+        w[::5] = wear(w[::5], dice, draw(dice, len(w[::5]), later="apart"))
+        w[1::5] = wear(w[1::5], dice)
         n_fft = int(rng.choice(WINDOWS)) if rng.random() < 0.4 else NFFT  # another body
         by = 12 * math.log2(n_fft / NFFT)
         m = mel(w, by)

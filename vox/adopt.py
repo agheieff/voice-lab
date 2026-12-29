@@ -3,16 +3,15 @@
     python -m vox.adopt NAME RECORDING... --lang it [--steps 1200]
 
 Every recording is one voice alone. If a text file of the same name lies beside it (aria.wav, aria.txt), that has the
-words; without it the ear writes down what it hears, which is less exact. Tried with half an hour, without words: ten
-minutes on the card. In colour the vowels of a bass were then 5 to 6 dB from the singer's own, with --like 8; those of a
-soprano 5 to 6, with --like 6.
+words; without it the ear writes down what it hears, which is less exact. For half an hour of recordings the learning
+takes ten minutes on the card.
 
 It makes voice2-NAME and perf2-NAME, in which the singer is called NAME:
 
     python -m vox.render SCORE OUT.wav --voice voice2-NAME --perf perf2-NAME --singer NAME
 
 The sets that the models learnt from are mixed in, as far as they are here: from them the voice keeps the sounds and
-the notes that NAME never sang.
+the notes that NAME never sang. A voice that goes by cards (vox/hue.py) gets one of NAME, read from the same recordings.
 
 Only with the singer's consent.
 """
@@ -31,7 +30,7 @@ import torch
 from . import example, phones
 from .audio import FPS, HOP
 from .pack import FRAME, label_frames
-from .paths import MODELS, SETS, need
+from .paths import MODELS, SETS, need, plainly
 from .rmvpe import fill
 
 REST = (phones.SIL, phones.BREATH)
@@ -93,6 +92,14 @@ def gather(name: str, recordings: list[Path], lang: str, device: str) -> float:
     return at / FPS / 60
 
 
+def run(*job: str) -> None:
+    """In a program of its own. Every one of them waits for the graphics card and gives it back when it ends; whoever
+    starts them must not have it."""
+    if code := subprocess.run([sys.executable, "-m", *job]).returncode:
+        raise SystemExit(code)
+
+
+@plainly
 def main() -> None:
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("name")
@@ -104,17 +111,26 @@ def main() -> None:
     a.add_argument("--device", default="cpu", help="where the recordings are read; the learning needs a card")
     a.add_argument("--only-read", action="store_true", help="make the set and stop")
     o = a.parse_args()
-    much = gather(o.name, o.recordings, o.lang, o.device)
-    print(f"{much:.1f} minutes of singing", flush=True)
     if o.only_read:
-        return
-    known = torch.load(need(MODELS / f"{o.voice}.pt"), weights_only=True, map_location="cpu")["sets"]
-    sets = [s for s in known if (SETS / s / "clips.json").exists()] + [o.name]
+        if o.device != "cpu":
+            from . import polite
+            polite.claim()
+        much = gather(o.name, o.recordings, o.lang, o.device)
+        return print(f"{much:.1f} minutes of singing", flush=True)
+    run("vox.adopt", o.name, *map(str, o.recordings), "--lang", o.lang, "--device", o.device, "--only-read")
+    voice = torch.load(need(MODELS / f"{o.voice}.pt"), weights_only=True, map_location="cpu")
+    sets = [s for s in voice["sets"] if (SETS / s / "clips.json").exists()] + [o.name]
     if len(sets) == 1:
         print("none of the sets the voice learnt from is here: it will know NAME better, and everything else less")
     same = ["--steps", str(o.steps), "--lr", "1e-4", "--sets", *sets, "--new", o.name]
-    for what, start in (("vox.train_voice", o.voice), ("vox.perform", o.perf)):
-        subprocess.run([sys.executable, "-m", what, f"{start}-{o.name}", "--start", start, *same], check=True)
+    jobs = [["vox.train_voice", f"{o.voice}-{o.name}", "--start", o.voice, *same],
+            ["vox.perform", f"{o.perf}-{o.name}", "--start", o.perf, *same]]
+    if voice["shape"].get("hues"):
+        cards = f"cards-{o.name}"
+        jobs[0] += ["--cards", cards]
+        jobs.insert(0, ["vox.hue", o.name, "--to", voice.get("cards") or "cards", "--name", cards])
+    for job in jobs:
+        run(*job)
 
 
 if __name__ == "__main__":

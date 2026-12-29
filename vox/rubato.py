@@ -6,7 +6,7 @@ beat: comes in a little late, stays on the note that matters and gives the time 
 voice and players meet again (`free`).
 
 What matters in a phrase is guessed from the notes: height, length, a leap, the first note of several on one
-syllable. A piece may say it itself: "lean" on a note is how much longer it is held, in beats, at full freedom.
+syllable. A piece may say it itself: "lean" on a note is how many beats longer it is held, however free the rest is.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from dataclasses import replace
 
 import numpy as np
 
+from . import declaim, stress
 from .score import Song
 
 # how a singer lies against the beat. "%" is of the length of the note, + longer; what is taken is given back
@@ -28,7 +29,9 @@ VOICE = dict(
     first=11.0, middle=-8.8, sigh=8.8,  # % for the first of several notes on a syllable, those inside, a step down
     short=-13.2, last=6.6,  # % for quick notes; for the last but one of a phrase
     back=3.0,  # over about how many notes it is given back
-    most=320.0)  # ms that singer and players are ever apart
+    whim=10.0,  # % by which a syllable is longer or shorter for no reason that a rule could know, see DECLAIM.md
+    meet=0.7,  # seconds after which hardly a third is left of what a word has taken
+    most=320.0)  # ms that singer and players are ever apart, but for what is asked for by hand
 
 
 def sway(phrases: list[tuple[float, float]], amount: float, deep: float = 0.3, crest: float = 0.45):
@@ -72,23 +75,33 @@ def reasons(d: np.ndarray, midi: np.ndarray, first: np.ndarray, last: np.ndarray
                 short=1.0 * (d < 0.6 * usual), last=1.0 * (np.arange(len(d)) == len(d) - 2))
 
 
-def free(song: Song, amount: float, seed: int = 0, voice: dict | None = None) -> Song:
+def free(song: Song, amount: float, seed: int = 0, voice: dict | None = None, words: float = 0.0,
+         own: dict | None = None) -> Song:
     """The same song with the notes where a singer puts them. amount: 0 on the beat, 1 as free as singers get.
-    voice: another singer's habits, any of VOICE. Notes that were moved by hand (late) are moved whatever the amount."""
-    if amount <= 0:
+    voice: another singer's habits, any of VOICE. What is asked for by hand, notes that come late or lean, is done
+    whatever the amount. words: how much the words have to say, whatever the amount, see declaim.py; own: which syllable
+    carries a word."""
+    words = words if song.words else 0.0  # sounds alone do not tell what matters in them
+    still = amount <= 0 and words <= 0
+    if still and not any(any(y.lean) for y in song.syllables):
         return _hand(song)
     h = VOICE | (voice or {})
     if strange := set(h) - set(VOICE):
         raise ValueError(f"voice has {', '.join(VOICE)}, not {sorted(strange)[0]!r}")
-    rng = np.random.default_rng(seed + 7)
-    limit = 0.06 + 0.26 * amount * h["most"] / 320  # seconds that singer and players are ever apart
+    rng, wild = np.random.default_rng(seed + 7), np.random.default_rng(seed + 8)
+    limit = 0.06 + 0.26 * max(amount, 0.5 * words) * h["most"] / 320  # seconds that they are ever apart by habit
     s = song.syllables
+    heavy = stress.syllables(song, own) if words > 0 else []
     out, i = [], 0
     while i < len(s):
         j = i  # one phrase: up to a breath or a rest
         while j + 1 < len(s) and not s[j].breath and s[j + 1].notes[0][0] - s[j].end < 0.09:
             j += 1
         part = s[i:j + 1]
+        if part[0].spoken or still and not any(any(y.lean) for y in part):
+            out += part
+            i = j + 1
+            continue
         rows = [(t, m, k == 0, k == len(y.notes) - 1, y.lean[k] if y.lean else 0.0)
                 for y in part for k, (t, m) in enumerate(y.notes)]
         t, midi, first, last, lean = (np.array(v) for v in zip(*rows))
@@ -96,23 +109,15 @@ def free(song: Song, amount: float, seed: int = 0, voice: dict | None = None) ->
         end = part[-1].end
         d = np.diff(np.append(t, end))
         w = sum(h[k] / 100 * v for k, v in reasons(d, midi, first, last).items())
-        gain = amount * (w * np.minimum(d, 1.2) + lean)
-        # what is taken is given back by the notes that do not matter, sooner rather than later
-        poor = np.maximum(0.02, gain.max() - gain) * np.minimum(d, 1.5)
-        debt = np.zeros(len(d))
-        for k in range(len(d)):
-            if gain[k] > 0:
-                pay = poor * np.exp(-np.abs(np.arange(len(d)) - k - 1) / max(h["back"], 0.1)) * (np.arange(len(d)) != k)
-                debt += gain[k] * pay / max(1e-9, pay.sum())
-        new = np.maximum(d + gain - debt, 0.55 * d)
+        asked = _given_back(d, lean, h["back"])
         lived = np.cumsum(rng.normal(0, h["drift"] / 1000 * amount, len(d)))
         lived -= np.linspace(0, lived[-1], len(d))
         rest = t[0] - (out[-1].end if out else t[0] - 1.0)
         late = amount * abs(rng.normal(h["late"] / 1000, h["spread"] / 1000)) * (1.0 if rest > 0.05 else 0.5)
-        where = np.append(0, np.cumsum(new))
-        where *= (end - t[0]) / where[-1]  # they meet at the end of the phrase
-        off = where[:-1] + t[0] - t + lived + late * np.exp(-(t - t[0]) / max(h["settle"], 0.05))
-        off = limit * np.tanh(off / limit) + amount * h["behind"] / 1000
+        lived += _said(part, song, heavy[i:j + 1], d, words, h, wild) if words > 0 else 0.0
+        off = _given_back(d, amount * w * np.minimum(d, 1.2) + lean, h["back"]) - asked
+        off += lived + late * np.exp(-(t - t[0]) / max(h["settle"], 0.05))
+        off = asked + limit * np.tanh(off / limit) + amount * h["behind"] / 1000
         moved = np.maximum.accumulate(t + off + np.arange(len(t)) * 1e-4)
         k = 0
         for a, y in enumerate(part):
@@ -125,6 +130,33 @@ def free(song: Song, amount: float, seed: int = 0, voice: dict | None = None) ->
             k += m
         i = j + 1
     return _hand(replace(song, syllables=out))
+
+
+def _given_back(d: np.ndarray, gain: np.ndarray, back: float) -> np.ndarray:
+    """Seconds by which every note of a phrase begins later if they are to last so much longer than d. What is taken is
+    given back by the notes that do not matter, sooner rather than later, and they meet at the end of the phrase."""
+    poor = np.maximum(0.02, gain.max() - gain) * np.minimum(d, 1.5)
+    debt, k = np.zeros(len(d)), np.arange(len(d))
+    for i in np.flatnonzero(gain > 0):
+        pay = poor * np.exp(-np.abs(k - i - 1) / max(back, 0.1)) * (k != i)
+        debt += gain[i] * pay / max(1e-9, pay.sum())
+    where = np.append(0, np.cumsum(np.maximum(d + gain - debt, 0.55 * d)))
+    return where[:-1] * d.sum() / where[-1] - np.append(0, np.cumsum(d)[:-1])
+
+
+def _said(part: list, song: Song, heavy: list[float], d: np.ndarray, words: float, h: dict,
+          rng: np.random.Generator) -> np.ndarray:
+    """Seconds by which every note comes after its place because of the words before it. Singers do not carry them to
+    the end of the phrase: after a second they are back with the players."""
+    many = [len(y.notes) for y in part]
+    whole = np.add.reduceat(d, np.append(0, np.cumsum(many)[:-1]))
+    more = declaim.stretch(whole, many, declaim.reasons(part, song.words, heavy), declaim.habits(
+        declaim.SUNG, song.lang), words)
+    more = np.repeat(more - 1 + words * rng.normal(0, h["whim"] / 100, len(more)), many)
+    out = np.zeros(len(d))
+    for k in range(len(d) - 1):
+        out[k + 1] = out[k] * np.exp(-d[k] / h["meet"]) + more[k] * min(d[k], 1.2)
+    return out
 
 
 def _hand(song: Song) -> Song:

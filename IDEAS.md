@@ -3,11 +3,13 @@
 Useful work that nobody here is doing. Take one, people and agents alike, and send a pull request. No need to ask first;
 for a large one open an issue, so that two do not build the same.
 
-**What we are working on ourselves**, so please not these: how the voice is trained and how its renderings are chosen;
-pitch, loudness, length and technique of single notes as files one can edit; tempo and rubato; borrowing a voice from a
-recording and filling gaps in one; instruments learnt in the same way.
+**What we are working on ourselves**, so please not these: how voice and performer are trained, now also to go by a
+colour and a manner in numbers; how single notes, habits, colour, ornaments, tempo and recitative are set by hand and
+read from a recording; how heavily or lightly a voice sings, chest or falsetto; mending old recordings; instruments
+learnt as the voice was, strings above all. Of what [PARAMETERS.md](PARAMETERS.md) lists, choirs, the tone of soloists,
+halls and breaths are free: numbers 10, 11, 14 and 22 below. So is a band of sampled instruments, number 23.
 
-Size: **S** an evening, **M** some days, **L** weeks. Last looked through on 28 December 2026.
+Size: **S** an evening, **M** some days, **L** weeks. Last looked through on 29 December 2026.
 
 ## Words and languages
 
@@ -24,9 +26,10 @@ Size: **S** an evening, **M** some days, **L** weeks. Last looked through on 28 
 
 ## Scores
 
-5. **What `vox/score.py` does not read (S to M).** Repeats and voltas, further verses, grace notes, trills and mordents,
-   more than one voice on a staff. Until then somebody has to write out what is sung in a second file, `sung.musicxml`
-   (see `vox/stage.py`). *Done when* a file from MuseScore sings like it looks, with a small test file for each.
+5. **What `vox/score.py` does not read (S to M).** Repeats, voltas and da capo; verses one after the other; of a chord
+   in one voice more than its first note. Until then somebody has to write out what is sung in a second file,
+   `sung.musicxml` (see `vox/stage.py`). *Done when* a file from MuseScore sings like it looks, with a small test file
+   for each. Several voices on a staff are read since [#2](https://github.com/agheieff/voice-lab/pull/2).
 6. **Other formats (M).** MIDI with lyrics, UTAU (`.ust`), OpenUtau (`.ustx`), Synthesizer V (`.svp`), Vocaloid
    (`.vsqx`), in and out.
 7. **Inside other programs (L).** A plugin for MuseScore 4, a renderer for OpenUtau, a script for Reaper. `vox.render`
@@ -40,49 +43,71 @@ Size: **S** an evening, **M** some days, **L** weeks. Last looked through on 28 
 9. **Are the words understood? (S)** The ear that chooses the renderings also judges them, which flatters. Try speech
    recognisers from outside on sung recordings and on these voices, and find one that is fair to singing.
 10. **What do choirs do? (M)** How far apart are singers of one part in pitch, in time, in their vowels, and does it
-    change with the music? Dagstuhl ChoirSet, ESMUC Choir Dataset and Cantoría have singers on microphones of their own.
-    Ours are spread by hand (`rubato`, `vibrato` and `at` in `piece.json`). *Done when* there are numbers, with the
-    script that found them.
-11. **What does each singer do well? (S)** Range, weak vowels, weak consonants of the 58 voices, as a table and a page
-    to listen to, so that one need not try them all.
+    change with the music? And how do they share a trill? In one recording of a French opera about half of a part shakes
+    and the others hold the upper note; how alike the shaking ones are is a guess of ours. Dagstuhl ChoirSet and ESMUC
+    Choir Dataset have singers on microphones of their own. Ours are 18 cents and 30 ms apart unless a piece says
+    otherwise (`vox/unison.py`). That spreads the overtones as wide as in one recording of an opera choir; how much of
+    it is pitch and how much time is a guess. *Done when* there are numbers, with the script that found them.
+11. **What does a soloist sound like, in numbers? (M)** A voice can be brought to a [tone](COLOUR.md#a-tone): how strong
+    the first overtone is against the second, how much there is from 1 to 5 kHz, and how much from 2.4 to 3.6 kHz, where
+    trained voices ring. `opera`, `early` and `choir` were read from exercises and songs of nineteen singers, and the
+    last two are the same. Wanted: real ones, for every kind of voice and every height, from many singers in recordings
+    under a free licence in which the voice is alone. `python -m vox.tone` reads one, `vox/tone_read.py` made the table.
+12. **What does each singer do well? (S)** Range, weak vowels, weak consonants, ring of the 58 voices, as a table and a
+    page to listen to, so that one need not try them all. `python -m vox.tone VS-f8` has a part of it.
 
 ## Sound
 
-12. **A vocoder that knows classical singing (L).** The last step is a published one, trained on other singing. What
-    only went through it is told from the recording about as often as the whole voice is, so it may be the largest
-    fault left. `vocoder.load(train=True)` gives the generator; there is no training code. *Done when* `vox.critic`
-    tells it from recordings less often than the present one.
-13. **Real halls (S).** `vox/room.py` computes a room from its size. Impulse responses of real churches and theatres with
-    a free licence, and a choice between them, would do as well or better.
-14. **Early voices, low voices, children (L).** The data have one countertenor, who sings exercises, no classical
-    contralto, hardly a classical note below F2, no boy or girl. Wanted: recordings with consent and a free licence, or
-    singers who would make them. Two or three hours of one singer count. `vox/ear.py` places the labels, so clean audio
-    with the words and the notes is enough.
+13. **A vocoder that knows classical singing (L).** The last step is a published one, trained on other singing. What
+    only went through it is told from the recording about as often as the whole voice is, so it may be the largest fault
+    left. `vocoder.load(train=True)` gives the generator; there is no training code. *Done when* `vox.critic` tells it
+    from recordings less often than the present one.
+14. **Are the halls right? (S to M)** `vox/hall.py` computes a hall from its size, its walls, the people in it and the
+    microphones; its nine halls are set by the usual tables, not measured. Compare each with a real one of its kind, for
+    example from [OpenAIR](https://webfiles.york.ac.uk/OPENAIR/IRs/), each with a licence of its own: seconds in every
+    octave, first reflections, room against direct sound. And let `piece.json` name a measured impulse response in place
+    of a computed hall. *Done when* there is a table, and what was wrong is changed.
+15. **Voices that are missing (L).** The data have one countertenor, who sings exercises, no classical contralto, hardly
+    a classical note below F2, no boy or girl, and nobody who sings French with an r of the tongue, as opera and early
+    music want it; its touches are [made in the sound](TAKES.md#other-sounds) instead. Wanted: recordings with consent
+    and a free licence, or singers who would make them. Two or three hours of one singer count. `vox/ear.py` places the
+    labels, so clean audio with the words and the notes is enough.
+16. **Single notes of a theorbo and of a fortepiano (M).** With them a free band could play Monteverdi, or Schubert's
+    songs. We found none under a free licence. Wanted: every string or every third key, softly to loudly, until the
+    sound has died away, in a dry room, under CC0 or CC BY.
 
 ## Machines
 
-15. **Other computers (S each).** Everything was made on one AMD card. Does it install and sing on Windows, on a Mac
-    (`--device mps`), on NVIDIA cards, in Colab? How long does a song take? What was missing? A table in the README.
-16. **Fast enough to play with (L).** A song takes minutes. Fewer steps, a smaller student of the voice, ONNX: something
+17. **Other computers (S each).** Everything was made on one AMD card, and has sung on Windows with one NVIDIA card
+    ([#1](https://github.com/agheieff/voice-lab/pull/1)). Does it install and sing on a Mac (`--device mps`), in Colab,
+    on other NVIDIA cards, on Windows by following the README alone? How long does a whole song take? What was missing?
+    A table in the README. And cards that cannot compute in BF16 themselves, as that one, were a seventh faster in full
+    precision in one test: the program could notice.
+18. **Fast enough to play with (L).** A song takes minutes. Fewer steps, a smaller student of the voice, ONNX: something
     that answers within a second for one phrase, even if it sounds worse, for trying things out.
-17. **A page to use it (M).** Drop a MusicXML file, choose a voice, listen, download. Local, for one person, without an
+19. **A page to use it (M).** Drop a MusicXML file, choose a voice, listen, download. Local, for one person, without an
     account; Gradio is enough. No voices of people who have not agreed.
-18. **A mark in the sound (M).** Synthetic singing should be recognisable as such later on. Metadata in the files is the
+20. **A mark in the sound (M).** Synthetic singing should be recognisable as such later on. Metadata in the files is the
     easy half, a mark that survives an MP3 the hard one.
 
 ## Pieces and films
 
-19. **More pieces (S each).** A folder like `songs/sumer`: music in the public domain, a score you made yourself or one
+21. **More pieces (S each).** A folder like `songs/sumer`: music in the public domain, a score you made yourself or one
     under CC0, with a `piece.json`. Nothing has to be programmed. *Done when* somebody has listened to the mix and
     written down what is still wrong.
-20. **Instruments without MuseScore (M).** `vox/accompany.py` has MuseScore 4 play them with MuseSounds, on the clock of
-    the singers. Wanted: a free way that runs on every computer, with SFZ or SoundFont sounds. *Done when* `vox.stage
-    band` needs no other program.
-21. **The film elsewhere (S each).** `film/` was made on Linux. Wanted: macOS, where nobody has tried it; Windows, which
+22. **Breaths where a singer takes them (S).** Where nobody has marked them the program chooses them from words and
+    time, and is wrong in 3 to 9 places of a hundred. Whoever sings can do better, without programming: sing one of the
+    pieces in `songs/`, or a long line without rests such as *Kalenda maya*, and write into `breaths` of its
+    `piece.json` where you breathe. `python -m vox.stage look FOLDER` shows the phrases.
+23. **Instruments without MuseScore (M).** `vox/accompany.py` has MuseScore 4 play them with MuseSounds, on the clock of
+    the singers. Wanted: a free way that runs on every computer, with SFZ or SoundFont sounds. *Done when*
+    `vox.stage band` needs no other program.
+24. **The film elsewhere (S each).** `film/` was made on Linux. Wanted: macOS, where nobody has tried it; Windows, which
     has no `fork`; upright for a telephone; repeats; more than ten staves.
 
 ## How to send it
 
+- Fork the repository, make a branch, open a pull request to `main`.
 - Small and about one thing. The tests and `ruff check .` pass, GitHub runs both on every pull request; what is new has
   a test. [AGENTS.md](AGENTS.md) has the set-up, the layout and the traps.
 - If it changes the sound: the command, the seed, an excerpt before and one after, and who listened. A measurement alone

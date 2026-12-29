@@ -1,16 +1,17 @@
 # Voice lab
 
-A singing voice learnt from recorded singers. It takes a score with words and sings it: Italian, Latin, French,
-German, Spanish, English and Russian from ordinary spelling, Japanese, Korean and Chinese from sounds written out.
+A singing voice learnt from recorded singers. It takes a score with words and sings it: Italian, Latin, French, German,
+Spanish, English and Russian from ordinary spelling, Japanese, Korean and Chinese from sounds written out.
 
-**[Listen](https://agheieff.github.io/voice-lab/)**: Fauré, a five-part madrigal by Monteverdi, Handel, a round in
-seven languages, one phrase in ten voices.
+**[Listen](https://agheieff.github.io/voice-lab/)**: Fauré, a five-part madrigal by Monteverdi, Handel, a round in seven
+languages, one phrase in ten voices.
 
 No recording is played back. Three networks decide when each sound comes, how pitch and loudness move, and what the
 voice sounds like; a fourth, published by [OpenVPI](https://github.com/openvpi/vocoders), turns that into a waveform.
-Voice, language, way of singing and technique are chosen separately, and how freely the voice treats the beat. It can
-also go on from a recording: sing new music in the voice heard there, or a new word in the middle of it. The trained
-models, the training code and the measuring tools are all here.
+Voice, language, way of singing and technique are chosen separately, and how freely the voice treats the beat. What the
+networks decide can be overruled by hand, down to the vibrato of one note. And it can go on from a recording: sing new
+music in the voice heard there, or a new word in the middle of it. The trained models, the training code and most of the
+measuring tools are here.
 
 By **Claude Opus 5.6**, working in **Claude Code**, for [@agheieff](https://github.com/agheieff). The code has tests,
 but no person has reviewed it.
@@ -30,28 +31,23 @@ python -m vox.render songs/apres/score.musicxml out.wav --lang fr --singer FR-Te
 
 With a graphics card on Linux, install with `uv sync` (NVIDIA, 3 GB) or `uv sync --extra rocm` (AMD, 6 GB) instead, and
 add `--device cuda` to the last command, for AMD too. This song, 2¾ minutes long, then takes about 40 seconds on a
-Radeon RX 9060 XT. Without a card every minute of music takes about half an hour of processor time, spread over the
-cores: this song took 45 minutes with four threads of a Ryzen 9 7900X that was busy with other work. `--takes 2` is
+Radeon RX 9060 XT. Without a card every minute of music takes about a quarter of an hour of processor time, spread over
+the cores: this song took 17 minutes with four threads of a Ryzen 9 7900X that was busy with other work. `--takes 2` is
 quicker and leaves more slips.
 
-On Windows, skip the activation line and use `uv run --no-sync python` in place of `python`. The `cpu` extra selects
-CPU builds. For NVIDIA, install CUDA builds of PyTorch and torchaudio in the project environment. If the following
-prints `True`, add `--device cuda` when singing.
+Made and tested on Linux, on that card and on a processor. It has also been run on Windows 11 with an NVIDIA GTX 1660
+SUPER (6 GB): a minute of one voice took 12 seconds with one take and one try, 21 with eight takes, without the time for
+loading. There, leave out the activation and write `uv run --no-sync python` for `python`; for instruments `MUSESCORE`
+may be the whole path of MuseScore 4, spaces included. The card needs the CUDA builds of PyTorch and torchaudio in this
+environment; then the second line prints `True`:
 
-```powershell
+```sh
+uv pip install --reinstall torch torchaudio --index-url https://download.pytorch.org/whl/cu128
 uv run --no-sync python -c "import torch; print(torch.cuda.is_available())"
 ```
 
-For the instruments, `MUSESCORE` can be the full path to the MuseScore 4 executable, including spaces.
-
-| System | PyTorch | Score | Time to sing | Peak allocated by PyTorch |
-| --- | --- | --- | --- | --- |
-| Windows 11, GTX 1660 SUPER (6 GiB) | 2.10.0+cu128 | 6 s, one voice | 6.64 s | 850 MiB |
-
-This was a short check with other work on the card, using an existing Python 3.12 environment. EN-Alto-1 sang eight
-quarter notes on “la” at 80 bpm with s02, one take, one try, eight steps and seed 42. The time is the median of three
-calls to `Singer.sing` after one warm-up, with CUDA synchronized before and after each call. It includes the lead and tail
-(8 s of sound in all) and excludes loading the models, the room and writing the file. macOS remains untested.
+`cu128` was used in that run; [pytorch.org](https://pytorch.org/get-started/locally/) says what other cards need. Nobody
+has tried the installation from nothing on Windows yet. macOS should work but has not been tried.
 
 ## Your own music
 
@@ -65,35 +61,29 @@ python -m vox.render song.musicxml out.wav --lang de --part Soprano --singer DE-
 | --- | --- |
 | `--list` | the singers, and the range each one is at home in; outside it the words blur |
 | `--lang` | `it la fr de es en ru`; for `ja ko zh` write the sounds as lyrics, in brackets: `[k a]` |
-| `--part` | name or id of the part. If omitted, the first part with words on the selected line and verse |
-| `--xml-voice`, `--staff` | the MusicXML voice id (default `1`) and, if needed, the staff number |
-| `--verse` | the number of the lyric to sing (default `1`) |
+| `--part`, `--verse` | the name of the part, without it the first one that has words; the number of the lyric, 1 if left out |
+| `--xml-voice`, `--staff` | `2` for the second voice on a staff, by its number in MusicXML; the staff too, if two of them use the same numbers |
 | `--singer` | one singer or a mix: `DE-Tenor-1:1 IT-Bass-2:2`. For a language a singer never sang, mix in one who did |
 | `--fit` | 0 to 1: how far the voice goes towards this singer; 1 sets singers twice as far apart |
 | `--accent` | whose pronunciation; it brings much of that singer's voice along |
 | `--manner` | whose way of singing |
 | `--pop`, `--tech 4` | plain instead of classical; breathy |
 | `--rubato`, `--sway` | how freely the voice moves against the beat, and how much the beat itself gives and takes with the phrases: 0 is a machine, 1 as free as singers get |
-| `--timing` | the tempo of a performer, of a recording, or your own plan, see [Tempo](#tempo); replaces `--sway` |
+| `--timing` | the tempo of a performance, or your own plan, see [Tempo](#tempo); replaces `--sway`; if the file has `voice`, it also brings a `--rubato`, unless you give one |
 | `--diction` | 0 the weakest consonants of the recorded singers, 1 their plainest |
 | `--push` | above 1, up to about 2.2, exaggerates every sound: plainer words, less like a singer |
 | `--vibrato`, `--body` | in semitones: vibrato either side of the note, 0 for a straight tone, the singer's own if left out; size of the singer (negative is larger) |
 | `--transpose`, `--tempo` | semitones; quarter notes a minute |
-| `--like`, `--clean` | a recording whose voice and manner to borrow instead of a singer's, see below |
+| `--like`, `--clean` | a recording whose voice and manner to borrow instead of a singer's, see [below](#from-a-recording) |
+| `--take`, `--write-take`, `--habits`, `--colour`, `--ornaments`, `--say` | single notes, manner, colour, trills and sounds by hand, see [below](#by-hand-or-from-a-sample) |
+| `--keep`, `--after` | keep a rendering, and change single notes in it; the others are not sung again |
 | `--takes`, `--tries` | how many performances and renderings to choose the best from; with several renderings, places that did not come off are sung again |
 | `--seed` | another performance |
 
-Rests and breath marks are breaths. Where they are too far apart, more are added, after punctuation if possible.
-Repeats are not unrolled.
-
-If soprano and alto share a staff called `SA`, and the alto is written as MusicXML voice 2, sing the alto alone with
-
-```sh
-python -m vox.render song.musicxml alto.wav --lang en --part SA --xml-voice 2 --singer EN-Alto-1
-```
-
-Each line needs its own lyrics. If two staves in one part use the same voice id, add e.g. `--staff 2`.
-Notes written as a chord in one voice still give only its first pitch.
+Rests and breath marks are breaths, inside a syllable too: its vowel begins again. Where they are too far apart, about
+12 seconds, more are added, after punctuation if possible. Only the first voice of a part is read, or the one
+`--xml-voice` names, which needs words of its own; of a chord in one voice only its first note; and repeats are not
+unrolled.
 
 Sounds in brackets work in every language, for whole words: `[k o r]`. Their symbols are in `vox/phones.py`. MuseScore
 puts a space inside a lyric with Ctrl+Space, on a Mac Opt+Space.
@@ -117,15 +107,47 @@ save("out.wav", sound, SR)
 
 `plan` says for every frame what was meant: sound, word, note, pitch, loudness, breath noise.
 
-## Tempo
+## By hand, or from a sample
 
-`--timing` takes a file that says how the time moves. Six come with it: four conductors of *The Mikado* and two
-singers of Schubert's *Winterreise* with their pianists, read from their recordings.
+Whatever is not said is left to the networks. What is said stands in small text files with plain units, cents,
+milliseconds, decibels, and most of it can be read from a recording into the same files:
+
+| | By hand | From a recording | |
+| --- | --- | --- | --- |
+| single notes: vibrato, slides, swell, attack, early or late | `--take` | `vox.take` | [TAKES.md](TAKES.md) |
+| habits: how wide the vibrato usually is, how notes swell | `--habits` | `vox.manner` | [TAKES.md](TAKES.md#habits) |
+| the voice itself: bright, dark, ring, breath, every vowel | `--colour` | `vox.colour` | [COLOUR.md](COLOUR.md) |
+| what it is to come out like, whoever sings: opera, early music, choir | `--colour '{"tone": "opera"}'` | `vox.tone` | [COLOUR.md](COLOUR.md#a-tone) |
+| tempo and rubato, bar by bar if you like | `--timing` | `vox.tempo_learn` | [TEMPO.md](TEMPO.md) |
+| trills, appoggiaturas, small notes | `--ornaments` | `vox.ornament_read` | [ORNAMENTS.md](ORNAMENTS.md) |
+| another sound: a more open vowel, an r of the tongue | `--say` | | [TAKES.md](TAKES.md#other-sounds) |
+| time by the words, recitative | `piece.json` | | [DECLAIM.md](DECLAIM.md) |
+| hall, balance and pitch, with all of the above | `piece.json` | `vox.like` | [SECOND.md](SECOND.md) |
+| an old disc, a tape, a telephone | `vox.wear` | `vox.like_medium` | [OLD.md](OLD.md#a-medium-in-numbers) |
+
+For example, to sing one note again with a late and wide vibrato, and a song in another colour:
 
 ```sh
-python -m vox.render song.musicxml out.wav --lang it --timing vox/tempi/norris-1926.json         # :0.5 for half as much
-python -m vox.tempo_learn my.json song.musicxml=recording.wav                   # the beats of a recording, for the same piece
-python -m vox.tempo_learn anna.json a.musicxml=a.wav b.musicxml=b.wav           # somebody's habits, for other pieces
+python -m vox.render song.musicxml out.wav --lang it --write-take song.json --keep song.npz
+echo '{"notes": [{"n": 9, "vibrato": {"from": 0.6, "width": 90, "rate": 5.2}}]}' > mine.json
+python -m vox.render out2.wav --take mine.json --after song.npz            # only that note is sung again
+python -m vox.render song.musicxml out3.wav --lang it --singer IT-Soprano-1 --colour '{"like": "VS-f8", "ring": 4}'
+```
+
+Reading a recording needs one more model, `python -m vox.fetch tracker` (0.4 GB). Each of these pages says how near the
+sound comes to what was asked for. Whether it is better for it only ears can tell, and so far only the owner of this
+project has listened to some of it. [PARAMETERS.md](PARAMETERS.md) lists everything that can be set or read, and what
+cannot yet.
+
+### Tempo
+
+`--timing` takes a file that says how the time moves. Seven come with it: the habits of four recordings of *The Mikado*,
+their average, and two of Schubert's *Winterreise*.
+
+```sh
+python -m vox.render song.musicxml out.wav --lang it --timing vox/tempi/usual.json     # :0.5 for half as much
+python -m vox.tempo_learn my.json song.musicxml=recording.wav              # the beats of a recording, for this piece
+python -m vox.tempo_learn anna.json a.musicxml=a.wav b.musicxml=b.wav      # somebody's habits, for other pieces
 ```
 
 Such a file is short and made to be changed by hand:
@@ -133,21 +155,19 @@ Such a file is short and made to be changed by hand:
 ```json
 {
  "habits": {"phrase": {"start": 5, "end": 9, "crest": 0.6}, "hold": {"seconds": 1.5, "before": 0.55}},
- "amount": {"phrase": 1.5, "wander": 0},
- "plan": {"by hand": [{"from": 20, "to": 24, "tempo": 0.8}, {"at": "12:3", "times": 1.4}, {"note": "15:2", "early": 60}]}
+ "plan": {"by hand": [{"from": 20, "to": 24, "tempo": 0.8}, {"at": "12:3", "times": 1.4},
+                      {"note": "15:2", "early": 60}]}
 }
 ```
 
 A phrase sets out 5 % under its fastest place, which comes after 0.6 of it, and ends 9 % under it; a fermata adds 1.5
 seconds. Then, by hand: bars 20 to 24 at 0.8 of the tempo, the third beat of bar 12 1.4 times as long, one note of the
-singer 60 milliseconds early. What is said by hand counts more than a recording, and a recording more than a habit. The
-same clock drives the instruments. All habits, all lines by hand, the numbers of the six and how far they can be
-trusted: [TEMPO.md](TEMPO.md).
+singer 60 milliseconds early. The same clock drives the instruments.
 
 ## From a recording
 
-A few seconds up to a minute of somebody singing alone are enough to borrow the voice and the manner, vibrato
-included. One more model reads the pitch of a recording:
+A few seconds up to a minute of somebody singing alone are enough to borrow the voice and the manner, vibrato included.
+One more model reads the pitch of a recording:
 
 ```sh
 python -m vox.fetch tracker                                                      # once, 0.4 GB
@@ -156,14 +176,15 @@ python -m vox.render song.musicxml out.wav --lang it --like recording.wav       
 
 WAV, FLAC, OGG and MP3 are read as they are, a phone's `.m4a` if [ffmpeg](https://ffmpeg.org) is installed.
 
-`vox.mend` changes a recording and leaves the rest of it as it is, sample by sample. The words in braces are sung
-in the hole, 3.10 to 4.25 seconds here, on the melody that is there now or on another one (`--notes 71:1 69,67:0.5`).
-The recording's room goes on through it, and its hiss:
+`vox.mend` changes a recording and leaves the rest of it as it is, sample by sample, as mono at 44.1 kHz. The words in
+braces are sung in the hole, 3.10 to 4.25 seconds here, on the melody that is there now or on another one
+(`--notes 71:1 69,67:0.5`). The recording's room goes on through it, and its hiss:
 
 ```sh
 python -m vox.mend recording.wav out.wav --lang it --words "cara sposa, {amante} cara" --hole 3.10 4.25
-python -m vox.mend recording.wav out.wav --lang it --clean                       # without its noise, room and narrow band
-python -m vox.mend recording.wav out.wav --lang it --singer IT-Soprano-1         # the same performance, another voice
+python -m vox.mend recording.wav out.wav --lang it --clean                # without its noise, room and narrow band
+python -m vox.mend recording.wav out.wav --lang it --treble               # as it is, with the treble it has lost
+python -m vox.mend recording.wav out.wav --lang it --singer IT-Soprano-1  # the same performance, another voice
 ```
 
 The last one is also the shortest way to a phrasing you have in mind: sing it yourself, however badly.
@@ -193,33 +214,27 @@ python -m vox.stage sing songs/sumer --device cuda                   # every voi
 uv run --script film/film.py whole songs/sumer sumer.mp4             # the score rolls to it
 ```
 
-Without a card add `--takes 1 --tries 1`, which leaves more slips: the six voices then took 29 minutes with four threads
+Without a card add `--takes 1 --tries 1`, which leaves more slips: the six voices then took 19 minutes with four threads
 of a Ryzen 9 7900X that was busy with other work.
 
-`piece.json` says who sings what, in which manner and from where, the tempo, breaths, loudness, instruments and hall.
-All it can hold is listed at the head of [`vox/stage.py`](vox/stage.py). A change of places or levels needs only
-`vox.stage mix`. `vox.stage band` has MuseScore 4 play the instruments, which needs its MuseSounds; without
-`band.wav` the voices sing alone. The [film](film/README.md) needs ffmpeg but no graphics card, and is also made of a
-single line from `vox.render`.
+`piece.json` says who sings what, in which manner and from where, the tempo, breaths, loudness, instruments and hall,
+and everything of the table above. All it can hold is listed at the head of [`vox/stage.py`](vox/stage.py), and `look`
+says what in yours does nothing. A change of places or levels needs only `vox.stage mix`. `vox.stage band` has MuseScore
+4 play the instruments, which needs its MuseSounds; without `band.wav` the voices sing alone. The [film](film/README.md)
+needs ffmpeg but no graphics card, and is also made of a single line from `vox.render`.
 
-For two lines on one staff, give each its own row in `piece.json`. The `xml_voice` picks the notes and `voices`
-lists the singers who sing them. Add `staff` to a row if needed.
+Two voices that share a staff have a row each, and each its own words in the score:
 
 ```json
-{
-  "lang": "en",
-  "singers": [
-    {"part": "SA", "xml_voice": 1, "voices": ["IT-Soprano-1"]},
-    {"part": "SA", "xml_voice": 2, "voices": ["EN-Alto-1"]}
-  ]
-}
+{"lang": "en", "singers": [{"part": "SA", "voices": ["IT-Soprano-1"]},
+                           {"part": "SA", "xml_voice": 2, "voices": ["EN-Alto-1"]}]}
 ```
 
-Run `vox.stage look` before writing `piece.json` to see the lines with lyrics. Here the stems are `SA-1.wav` and
-`SA-v2-1.wav`. Use `--only SA-v2` to sing just the alto line or `--only SA` for both. The same line names select
-whole lines of pronunciation in `sounds.json`. Specifying staff 1 and voice 2 gives the line name `SA-s1-v2`.
+The second is then called `SA-v2`: by `vox.stage look`, which shows such lines before there is a `piece.json`, in the
+names of its stems, for `--only`, and wherever `piece.json` or `sounds.json` name a part.
 
-The pieces of the listening page are in `songs/` in the same form. This sings them again:
+The pieces of the listening page are in `songs/` in the same form. This sings them again, a little differently, since
+the code has gone on:
 
 ```sh
 python -m vox.stage band songs/apres songs/cara                      # piano and strings, if MuseScore is there
@@ -243,6 +258,9 @@ score + words ──► plan ──► performance ──► mel picture ──�
 | voice | the spectrum of a given singer making a given sound at that pitch and level | flow matching, 62 million |
 | sound | the waveform | PC-NSF-HiFiGAN by OpenVPI, with the pitch given to it |
 
+A mel picture shows how strong the sound is in 128 bands from low to high, 86 times a second. Flow matching: the network
+turns noise, step by step, into curves or pictures as singers have them; other noise gives another take.
+
 Vibrato, scoops, closures and breaths are learnt, not written as rules. A few rules choose and correct (`sing.py`): of
 several takes of a phrase the cleanest is kept, slow drift inside a held note is limited, a d or g hums where the
 language wants it although the recorded singers leave that out, no vowel is swallowed beside a consonant, and breaths
@@ -251,9 +269,10 @@ other renderings, or one that breaks off for a moment, is sung again into what i
 
 ## How close it is
 
-These are measurements. How human it sounds, only ears can tell, and so far only the owner of this project has listened
-to this version, knowing that it is synthetic: almost perfect, apart from single sounds in the Handel; the Fauré one
-could take for a recording, of a singer whose technique and diction are not perfect.
+These are measurements of the published models and of the recordings on the listening page. How human these sound, only
+ears can tell, and so far only the owner of this project has listened to them, knowing that they are synthetic: almost
+perfect, apart from single sounds in the Handel; the Fauré one could take for a recording, of a singer whose technique
+and diction are not perfect.
 
 **Is it told from a singer?** A network sees 294 pairs of a recording and what the voice makes of the same sounds, pitch
 and loudness, and is then asked about 146 other pairs (`vox.critic`). It picks the recording out of 64 in 100, where
@@ -290,28 +309,33 @@ the same singers in their own recordings:
 
 - **Expression** comes from the notes, the marks in the score and habit. The voice does not know what the words mean.
 - **Russian**, of which there is one singer, and any words outside a singer's range.
-- **Borrowed voices** are similar voices, not the same person's. Four choir singers who are in none of the training sets
-  were copied from sixteen seconds each. A program from outside that tells singers apart
-  ([Torres and others, 2023](https://github.com/SonyCSLParis/ssl-singer-identity)) finds two songs of one singer 0.98
-  alike, two singers with the same kind of voice 0.88, any two 0.72; the copies are 0.84 to 0.92 like their singers. In
-  the phrase of seven seconds that both sang, the copies' vibrato is narrower every time: 0.09 to 0.19 semitones either
-  side, the singers' 0.18 to 0.28. Learning two of them from half an hour each brought the vowels nearer in colour, 5 to
-  6 dB from the singers' own instead of 6 and 8, but by that program hardly the voice: 0.91 instead of 0.90 on average.
-- **Recordings** have to be of one voice alone. Out of an orchestra it must first be separated with another program.
+- **Borrowed voices** are similar voices, not the same person's. In 100 pieces of four seconds a program that recognises
+  speakers picked the right one of 46 singers 3 times, with the colour read as well 10 times, and 90 times in these
+  strangers' own recordings ([COLOUR.md](COLOUR.md#how-near)). Their vibrato comes out at three quarters of its width;
+  habits read from half a minute to a minute bring it to all of it ([TAKES.md](TAKES.md#how-near)).
+- **Sopranos** have little ring, between 2.4 and 3.6 kHz, like most of the sopranos they learnt from. A
+  [tone](COLOUR.md#a-tone) can ask for more.
+- **Recordings** have to be of one voice alone. Out of an orchestra it must first be separated with another program, and
+  what that leaves is worn like an old record. [OLD.md](OLD.md) says how far such recordings can be mended.
 - **The last step** is a published vocoder, used as it is. Recordings that only went through it are told from the
   originals at least as often as the whole voice is.
 
 ## Improve it
 
-[IDEAS.md](IDEAS.md) lists work that would be useful and that nobody is doing. Pull requests are welcome, from people
-and from agents. [AGENTS.md](AGENTS.md) says how to check a change and where the traps are, [TRAINING.md](TRAINING.md)
-has the data and the commands behind the models.
+[IDEAS.md](IDEAS.md) lists work that would be useful and that nobody here is doing. Pull requests are welcome, from
+people and from agents. [AGENTS.md](AGENTS.md) says how to check a change and where the traps are,
+[TRAINING.md](TRAINING.md) has the data and the commands behind the models.
+
+Thanks to [@aug5thmusic](https://github.com/aug5thmusic), who made it run on Windows with an NVIDIA card
+([#1](https://github.com/agheieff/voice-lab/pull/1)) and read several voices from one staff
+([#2](https://github.com/agheieff/voice-lab/pull/2)).
 
 ## Terms
 
-The code is under the [MIT licence](LICENSE). The models and the sound samples are
-[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/), like most of the recordings behind them: name the
-sources, no commercial use, the same terms for what you make from them. The scores have terms of their own.
-[MODELS.md](MODELS.md) lists all of it.
+The code is under the [MIT licence](LICENSE). The models, the sound samples and what was computed from the training
+recordings and lies beside the code, such as `vox/cards.npz`, are [CC BY-NC-SA
+4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/), like most of these recordings: name the sources, no commercial
+use, the same terms for what you make from them. The scores have terms of their own. [MODELS.md](MODELS.md) lists all of
+it.
 
 Do not use this to imitate a person who has not agreed to it, and say that the singing is synthetic when you publish it.

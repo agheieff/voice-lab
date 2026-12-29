@@ -110,11 +110,11 @@ def test_stage_assigns_each_singer_the_selected_music(tmp_path: Path) -> None:
         def unknown(self, style):
             return ""
 
-        def sing(self, song, style, lead, tail):
+        def sing(self, song, style, lead, tail, **more):
             heard.append((next(iter(style.voice)), song.words))
             return np.zeros(8), dict.fromkeys(stage.PLAN, np.zeros(1))
 
-    args = argparse.Namespace(only=["Pair-v2"], fresh=False, takes=1, tries=1, again=0)
+    args = argparse.Namespace(only=["Pair-v2"], fresh=False, takes=1, tries=1, again=0, write_takes=False)
     stage.sing(p, Singer, args)
     assert heard == [("b", ["lu"]), ("c", ["lu"])]
     args.only = ["Pair"]

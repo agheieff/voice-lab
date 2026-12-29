@@ -13,7 +13,8 @@ as the time signature says, so 6/8 has six. A plan may hold:
                  {"from": 30, "to": "end", "down to": 0.6, "shape": 3},   a ritard; above 1 it moves on
                  {"before": 9, "breath": 0.3},           seconds of silence before bar 9, or "after" a place
                  {"at": 16, "seconds": 41.5},            this place comes at this second, all before it stretched evenly
-                 {"note": "15:2", "early": 60}]          the soloist's note there, in ms ("late" is the opposite)
+                 {"note": "15:2", "early": 60}]          the soloist's note there, in ms ("late" is the opposite); in
+                                                         vox.stage of every singer who has one there
 
 One line after the other is carried out, so a later one wins. `late` hands the last kind to vox/rubato.py.
 """

@@ -26,6 +26,7 @@ class Piece:
     slower: list[tuple[float, float]] = field(default_factory=list)  # ritards of the score, from to
     ends: list[float] = field(default_factory=list)  # where a last ritard ends: the end of the piece, of its parts
     names: list[str] = field(default_factory=list)  # the numbers of the bars, if they do not simply count from 1
+    glides: list[float] = field(default_factory=list)  # the quarters of those tempi to which the one before runs evenly
 
     @property
     def end(self) -> float:
@@ -44,7 +45,10 @@ class Piece:
 
     def bpm(self, q: np.ndarray) -> np.ndarray:
         at, v = np.array(self.tempi, float).T
-        return v[np.clip(np.searchsorted(at, np.asarray(q) + 1e-9, "right") - 1, 0, None)]
+        i = np.clip(np.searchsorted(at, np.asarray(q) + 1e-9, "right") - 1, 0, None)
+        j = np.minimum(i + 1, len(at) - 1)
+        share = np.where(np.isin(at[j], self.glides), (q - at[i]) / np.maximum(at[j] - at[i], 1e-9), 0)
+        return v[i] + (v[j] - v[i]) * np.clip(share, 0, 1)
 
     def held(self) -> list[tuple[float, float]]:
         """The fermatas from first to last quarter; those of several voices, or on notes in a row, are one."""

@@ -23,6 +23,7 @@ from . import ear, perform, phones, words
 from .audio import FPS, HOP, SR, load, loudness, mel
 from .data import LANGS
 from .pack import TARGET, aperiodic, label_frames
+from .paths import plainly
 from .rmvpe import RATE, Tracker, fill
 from .score import Song, Syllable
 
@@ -193,12 +194,13 @@ def as_song(e: Example) -> Song:
     return Song(out, e.lang or "it", out[-1].end)
 
 
-def hints(text: str) -> tuple[str, list[list[float]]]:
-    """glory@3.2,3.9 -> glory, and that its vowels begin at 3.2 and 3.9 seconds."""
+def hints(text: str) -> tuple[str, list[list[float]], list[float | None]]:
+    """3.1:glory@3.2,3.9 -> glory, that its vowels begin at 3.2 and 3.9 seconds, and the word itself at 3.1."""
     import re
-    rows = re.findall(r"(\[[^\]]*\]|[^\s\[\]@]+)(?:@([\d.,]+))?", text)
-    rows = [(w, at) for w, at in rows if w[0] == "[" or words._clean(w)]
-    return " ".join(w for w, _ in rows), [[float(t) for t in at.split(",") if t] for _, at in rows]
+    rows = re.findall(r"(?:(\d[\d.]*):)?(\[[^\]]*\]|[^\s\[\]@]+)(?:@([\d.,]+))?", text)
+    rows = [(a, w, at) for a, w, at in rows if w[0] == "[" or words._clean(w)]
+    return (" ".join(w for _, w, _ in rows), [[float(t) for t in at.split(",") if t] for *_, at in rows],
+            [float(a) if a else None for a, *_ in rows])
 
 
 def spell(text: str, lang: str) -> list[list[str]]:
@@ -244,6 +246,8 @@ def listen(source: str | Path | np.ndarray, lang: str = "", text: str = "", devi
     x = load(source) if isinstance(source, (str, Path)) else np.asarray(source, np.float32)
     n = len(x) // HOP
     x = x[: n * HOP]
+    if hole and not 0 <= hole[0] < min(hole[1], n / FPS):
+        raise ValueError(f"no hole from {hole[0]:g} to {hole[1]:g} s in a recording of {n / FPS:.1f} s")
     lv = loudness(torch.from_numpy(x)[None])[0].numpy()
     gain = min(10 ** ((TARGET - float(np.percentile(lv, 95))) / 20), 1.0 / max(1e-4, float(np.abs(x).max())))
     x = x * gain
@@ -262,8 +266,8 @@ def listen(source: str | Path | np.ndarray, lang: str = "", text: str = "", devi
         c = ear.write_down(lp[2 * i:2 * j], j - i, lang)
         under = [(t + i / FPS, p) for p, t in zip(c["ph"], c["t0"]) if p in phones.SYLLABIC]
     elif text:
-        text, at = hints(text)
-        clip = ear.place(lp, ear.bands(xt).cpu().numpy(), spell(text, lang), n, lang, at if any(at) else ())
+        text, at, begins = hints(text)
+        clip = ear.place(lp, ear.bands(xt).cpu().numpy(), spell(text, lang), n, lang, at, begins)
     else:
         clip = ear.write_down(lp, n, lang)
     note, tuning = notes(f0, voiced)
@@ -271,6 +275,7 @@ def listen(source: str | Path | np.ndarray, lang: str = "", text: str = "", devi
                    picture.cpu().numpy(), lang, tuning, under)
 
 
+@plainly
 def main() -> None:
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("recording", type=Path)
@@ -279,6 +284,9 @@ def main() -> None:
     a.add_argument("--words", default="")
     a.add_argument("--device", default="cpu")
     o = a.parse_args()
+    if o.device != "cpu":
+        from . import polite
+        polite.claim()
     e = listen(o.recording, o.lang, o.words, o.device)
     e.save(o.out)
     c = e.clip

@@ -11,7 +11,6 @@ learns that from the aligned singers and gives a distribution, so repeated sylla
 from __future__ import annotations
 
 import json
-import sys
 import time
 from dataclasses import dataclass
 
@@ -22,7 +21,7 @@ from torch import Tensor, nn
 from . import phones, polite
 from .data import LANGS
 from .nets import Block, PhoneEmbedding
-from .paths import MODELS, SETS, need
+from .paths import MODELS, SETS, given, need
 
 SIZE = 96
 SYL = np.array([p in phones.SYLLABIC for p in phones.SYMBOLS])
@@ -202,4 +201,5 @@ def load(name: str) -> tuple[Timing, list[str]]:
 
 
 if __name__ == "__main__":
-    train(sys.argv[1], sys.argv[2:])
+    name, *sets = given(__doc__, 2)
+    train(name, sets)

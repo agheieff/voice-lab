@@ -11,7 +11,6 @@ what it has heard.
 from __future__ import annotations
 
 import re
-import sys
 
 import numpy as np
 import torch
@@ -19,7 +18,7 @@ import torch.nn.functional as F
 import torchaudio
 
 from .audio import load
-from .paths import RAW, need
+from .paths import RAW, given, need
 
 RENAME = [
     (r"^ssl_model\.ssl_model\.upstream\.model\.", ""),
@@ -66,7 +65,8 @@ class Judge:
 
 
 if __name__ == "__main__":
+    files = given(__doc__, 1)
     torch.set_num_threads(8)
     j = Judge()
-    for f in sys.argv[1:]:
+    for f in files:
         print(f"{j(load(f, 16000))[0]:.2f}  {f}", flush=True)

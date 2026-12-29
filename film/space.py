@@ -203,6 +203,7 @@ def syllables(score: Score, size: float) -> list[list[tuple[Note, Note, skia.Pat
         if not n.grace and not n.chord:
             rows[n.staff, n.voice].append(n)
     for (staff, _), notes in rows.items():
+        mine = []
         for line in sorted({w.line for n in notes for w in n.words}):
             begins = [i for i, n in enumerate(notes) if any(w.line == line for w in n.words)]
             for i, j in zip(begins, [*begins[1:], len(notes)], strict=True):
@@ -215,7 +216,11 @@ def syllables(score: Score, size: float) -> list[list[tuple[Note, Note, skia.Pat
                 path, width = turned(path, skia.Matrix().setScale(size, size)), width * size
                 held = any(n.before is None for n in notes[i + 1:last + 1])
                 reach = HEAD / 2 if held else min(width / 2, 1.9)  # a long word begins near its note
-                out[staff].append((note, notes[last], path, reach, width, word.more, line))
+                mine.append((note, notes[last], path, reach, width, word.more, line))
+        down = 0  # what a second voice on the staff sings meanwhile stands under the words of the first
+        while any(a[6] == b[6] + down and a[0].q < b[1].end and b[0].q < a[1].end for a in out[staff] for b in mine):
+            down += 1
+        out[staff] += [(*row, line + down) for *row, line in mine]
     for row in out:
         row.sort(key=lambda r: (r[6], r[0].q))
     return out

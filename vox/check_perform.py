@@ -1,9 +1,16 @@
 """Does the performer move like the singers it has never heard sing these songs?
 
 For held-out clips it gets the notes, words and true timing and makes its own pitch and loudness.
-The numbers of both are listed side by side, singer by singer.
+The numbers of both are listed side by side, singer by singer: how the notes move, and how often in a minute of vowels
+something goes wrong that sing.py would mend in a performance. A singer's own count is not nothing, for the labels are
+not perfect.
 
     python -m vox.check_perform PERF [--n 6] [--who ...] [--plot OUT.png]
+
+And does it do what it is told? One number of traits.py after the other is told, little of it and much, and nothing
+else, not even who sings; what comes out is read from the curves as from a recording:
+
+    python -m vox.check_perform PERF --told [--n 2] [--steps 12]
 """
 
 from __future__ import annotations
@@ -13,14 +20,14 @@ import argparse
 import numpy as np
 import torch
 
-from . import perform
+from . import perform, sing, traits
 from .audio import FPS
 from .data import Timeline
 from .measure import _smooth
+from .pack import rows
 
-KEYS = ("ph", "ph_prev", "ph_next", "since", "until", "note", "note_prev", "note_next", "n_since", "n_until",
-        "tech", "singer", "lang", "bel", "n_loud", "n_vib")
 NAMES = ("wander", "rate", "extent", "swell", "bias", "scoop", "turn", "dip")
+FAULTS = ("off", "hole", "edge", "seam")
 
 
 def numbers(semi: np.ndarray, loud: np.ndarray, note: np.ndarray, since: np.ndarray, voiced: np.ndarray
@@ -76,9 +83,57 @@ def numbers(semi: np.ndarray, loud: np.ndarray, note: np.ndarray, since: np.ndar
     return out
 
 
+def faults(ph: np.ndarray, word: np.ndarray, note: np.ndarray, since: np.ndarray, semi: np.ndarray, loud: np.ndarray
+           ) -> dict[str, int]:
+    """How many vowels stay more than 60 cents beside their note, how often the level caves in inside a vowel, at its
+    edge and between two of a word. Everything is per frame."""
+    vowel = np.isin(ph, sing.VOWEL) & (note > 0)
+    cut = np.flatnonzero(np.r_[True, (since[1:] == 0) | (ph[1:] != ph[:-1]) | (vowel[1:] != vowel[:-1]), True])
+    far = [abs(np.median((semi - note)[a + (b - a) // 4:b - (b - a) // 4])) > 0.6
+           for a, b in zip(cut, cut[1:]) if vowel[a] and b - a > 5]
+    return dict(off=int(sum(far)), hole=sum(d > 6 for *_, d in sing.sags(vowel, ph, since == 0, loud)),
+                edge=sum(level - loud[t[2:9]].mean() > 5 for t, level in sing.edges(ph, loud)),
+                seam=sum((least > loud[t]).any() for t, least in sing.seams(ph, word, loud)))
+
+
+def answers(net: perform.Performer, tl: Timeline, clips: list[dict], steps: int) -> None:
+    """What is sung when a trait is told, in the units of traits.TRAITS, the middle of the clips."""
+    size, names = min(c["n"] for c in clips), [k for k in traits.TRAITS if k not in ("lowest", "highest")]
+    b = tl.window([c["at"] for c in clips], size, [k for k in perform.KEYS if k != "stress"], sound=False)
+    b["singer"] = torch.full((len(clips), size), net.shape.singers)
+    note = b["note"].numpy().astype(int)
+    sure = ((b["voiced"] > 0) & (b["ok"] > 0) & (b["n_ok"] > 0)).numpy()
+
+    def read(semis: np.ndarray, loud: np.ndarray, noise: np.ndarray) -> dict[str, float]:
+        x = [traits.of_curves(semis[i], loud[i], noise[i], note[i], b["n_since"][i].numpy() == 0,
+                              traits.VOWEL[b["ph"][i].numpy()], sure[i]) for i in range(len(clips))]
+        with np.errstate(all="ignore"):
+            return dict(zip(traits.TRAITS, np.nanmedian(x, 0)))
+
+    def sung(said: np.ndarray) -> dict[str, float]:
+        z, no = torch.from_numpy(np.tile(said, (1, size, 1)).astype("f4")), torch.zeros(1)
+        way = dict(traits=z.nan_to_num(), know_traits=z.isfinite(), know_tech=no, know_level=no, know_vib=no)
+        x = [net.sing({k: v[i:i + 1] for k, v in b.items()} | way, steps, seed=i) for i in range(len(clips))]
+        off, loud, noise = (torch.cat(v).double().numpy() for v in zip(*x))
+        return read(note + off, loud, noise)
+
+    f0, loud, noise = (b[k].double().numpy() for k in ("f0", "loud", "noise"))
+    none = np.full(len(traits.TRAITS), np.nan)
+    own, free = read(69 + 12 * np.log2(f0 / 440), loud, noise), sung(none)
+    print(f"{len(clips)} clips of {size / FPS:.0f} s".ljust(24) + "".join(f"{k:>11s}" for k in (
+        "recorded", "untold", "told", "sung", "told", "sung")))
+    for k in names:
+        row = [own[k], free[k]]
+        for much in (-1.0, 1.0):
+            said = np.where([j == k for j in traits.TRAITS], much, none)
+            row += [traits.in_units(said)[k], sung(said)[k]]
+        print(k.ljust(24) + "".join(f"{x:11.2f}" for x in row), flush=True)
+
+
 def main() -> None:
     a = argparse.ArgumentParser()
     a.add_argument("perf")
+    a.add_argument("--told", action="store_true")
     a.add_argument("--sets", nargs="+", default=["it", "de", "fr"])
     a.add_argument("--who", nargs="*", default=[])
     a.add_argument("--n", type=int, default=6)
@@ -88,22 +143,26 @@ def main() -> None:
     o = a.parse_args()
     torch.set_num_threads(6)
     net, meta = perform.load(o.perf, "cpu")
-    tl = Timeline(o.sets)
-    perform.summarise(tl)
-    held = set(meta["held"])
+    tl, held = Timeline(o.sets), set(meta["held"])
+    perform.prepare(tl, held)
     by: dict[str, list] = {}
     for c in tl.clips:
         if c["id"] in held and 400 < c["n"] < 1400 and (not o.who or c["singer"] in o.who):
             by.setdefault(c["singer"], []).append(c)
-    print(f"{o.perf} at step {meta['step']}   " + "".join(f"{k:>16s}" for k in NAMES) + "   (sung / made)")
+    if o.told:
+        return answers(net, tl, [c for v in by.values() for c in [c for c in v if c["n"] > 700][: o.n]], o.steps)
+    print(f"{o.perf} at step {meta['step']}".ljust(28) + "".join(f"{k:>16s}" for k in (*NAMES, *FAULTS))
+          + "   (sung / made)")
     keep = []
     for s, clips in by.items():
         got: dict[str, list] = {"sung": [], "made": []}
+        wrong = {k: dict.fromkeys(FAULTS, 0) for k in got}
+        time = 0.0
         for j, c in enumerate(clips[: o.n]):
             q = slice(c["at"], c["at"] + c["n"])
-            b = {k: torch.from_numpy(np.asarray(tl.f[k][q]))[None] for k in KEYS}
+            b = tl.window([c["at"]], c["n"], perform.KEYS, sound=False)
             b["singer"] = torch.full((1, c["n"]), meta["singers"].index(s))
-            b |= dict(know_level=torch.zeros(1), know_vib=torch.zeros(1))
+            b |= dict(know_tech=b["tech_said"][:, 0].float(), know_level=torch.zeros(1), know_vib=torch.zeros(1))
             off, loud, _ = (x[0] for x in net.sing(b, steps=o.steps, seed=j, heat=o.heat))
             note, since = tl.f["note"][q].astype(int), tl.f["n_since"][q]
             real = 69 + 12 * np.log2(tl.f["f0"][q] / 440)
@@ -111,13 +170,19 @@ def main() -> None:
             v = tl.f["voiced"][q] > 0
             got["sung"].append(numbers(real, tl.f["loud"][q].astype(float), note, since, v))
             got["made"].append(numbers(made, loud.numpy().astype(float), note, since, v))
+            ph, word = tl.f["ph"][q].astype(int), np.array(c["word"])[rows(c, c["n"])]
+            time += (np.isin(ph, sing.VOWEL) & (note > 0)).sum() / FPS / 60
+            for k, x, y in ("sung", real, tl.f["loud"][q]), ("made", made, loud.numpy()):
+                for f, n in faults(ph, word, note, since, x, y.astype(float)).items():
+                    wrong[k][f] += n
             if j == 0:
                 keep.append((c, real, made, tl.f["loud"][q].astype(float), loud.numpy(), note, v))
         with np.errstate(all="ignore"):
             m = {k: {x: np.nanmean([r[x] for r in v]) if any(np.isfinite(r[x]) for r in v) else np.nan
                      for x in NAMES} for k, v in got.items()}
-        print(f"{s:13s} {len(clips[: o.n])} clips        " + "".join(
-            f"{m['sung'][k]:8.2f}/{m['made'][k]:7.2f}" for k in NAMES), flush=True)
+        print(f"{s:13s} {len(clips[: o.n])} clips".ljust(28) + "".join(
+            f"{m['sung'][k]:8.2f}/{m['made'][k]:7.2f}" for k in NAMES) + "".join(
+            f"{wrong['sung'][k] / time:8.1f}/{wrong['made'][k] / time:7.1f}" for k in FAULTS), flush=True)
     if o.plot:
         import matplotlib
         matplotlib.use("Agg")

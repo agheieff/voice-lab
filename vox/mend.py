@@ -5,16 +5,32 @@
 The words in braces are sung in the hole, the others are found in the recording. The melody of the hole is read
 from the recording if it can still be made out; --notes gives it otherwise, one group for every syllable: a MIDI
 pitch, or several joined by commas for a melisma, each with its length in beats after a colon: 71:1 69,67:0.5 66:2.
-Everything outside the hole stays the recording itself, sample by sample.
+Everything outside the hole stays the recording itself, sample by sample, as mono at 44.1 kHz.
 
 --clean sings it as in a dry studio instead of as in the recording. Without a hole it does so with the whole
-recording: the same performance and the same singer, but without the noise, the room and the narrow band.
+recording: the same performance and the same singer, but without the noise, the room and the narrow band; OLD.md says
+how near that comes. A voice that has learnt from old recordings (one with holes, which voice2 is not) is told from
+where on nothing is left of the singer. That is found out, but where the singer was taken out of an orchestra it can
+only be seen in the same stretch as it was before: --lost DISC.wav. --lost HZ says it outright.
+
+--treble HZ leaves the recording as it is below, and sings only what is above. Without HZ it begins where the recording
+begins to lose something, a little below where it ends; --lost says here, too, where that is.
+
+--take FILE.json says how the new notes are to be sung, one by one, the first note of the hole being number 1, and
+--write-take FILE.json writes them down. --habits FILE.json sings them as the habits in the file have it; --habits own
+reads the habits from the notes around the hole. See vox/take.py and vox/manner.py.
+
+--colour FILE.json lays somebody's colour over what is sung anew, or what the file says by hand: more ring, darker
+vowels; FILE.json:0.5 half of it. In a hole --colour own is that of the recording around it. See vox/colour.py.
 
 --singer IT-Soprano-1 [--transpose 12] lets another voice sing the whole recording, with every turn of the
 performance. That is also the shortest way to a phrasing one has in mind: sing it, however badly.
 
 A record so worn that the words are lost in it can still be sung anew, if every word says when its vowels begin:
---words "glory@3.2,3.9 to@4.4". Time, pitch and swell are the record's then, the consonants a guess.
+--words "glory@3.2,3.9 to@4.4". Time, pitch and swell are the record's then, the consonants a guess. A voice that has
+learnt from worn recordings (one with holes) goes by its ears instead, and can do without any words. Where it hears
+little it sings what the words say, so they have to lie right: 3.1:glory says when a word begins. The times of some
+words help, those of all help more.
 """
 
 from __future__ import annotations
@@ -27,13 +43,18 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from . import example, phones, sing, words
-from .audio import FPS, HOP, SR, save
+from . import chain, colour, example, manner, mislabel, phones, sing, take, tint, treble, words
+from .audio import BANDS, FPS, HOP, SOUNDS, SR, load, loudness, save
 from .buzz import buzz
 from .data import LANGS
+from .paths import new, plainly
 from .score import Song, Syllable
 
 EDGE = 3  # frames next to the hole that still hear into it
+FEW = 150  # frames of vowels in a hole at which half of what they lack against a card is given to them. In 66 holes of
+# 1.3 s, cut into recordings, that brought the colour from 2.7 to 2.2 dB from what had been sung there; all of it to 2.8
+FADE = 768  # samples on both sides of a hole in which the old goes over into the new
+TOP = 0.99  # the loudest sample of what is new
 
 
 Tune = list[list[tuple[float, int]]]  # for every syllable its notes: second, MIDI pitch
@@ -168,7 +189,7 @@ def hiss(x: np.ndarray, y: np.ndarray, a: int, b: int, seed: int = 0, n: int = 4
     return np.fft.irfft(white * shape, m)[: len(y)]
 
 
-def join(x: np.ndarray, y: np.ndarray, a: int, b: int, pitch: tuple[float, float], fade: int = 768) -> np.ndarray:
+def join(x: np.ndarray, y: np.ndarray, a: int, b: int, pitch: tuple[float, float], fade: int = FADE) -> np.ndarray:
     """x with y between samples a and b. y is stretched by a hair so that the waves meet on both sides."""
     da = seam(x, y, a - fade // 2, SR / pitch[0]) if a > 2 * fade else 0
     db = seam(x, y, b + fade // 2, SR / pitch[1]) if b < len(x) - 2 * fade else 0
@@ -185,19 +206,16 @@ def join(x: np.ndarray, y: np.ndarray, a: int, b: int, pitch: tuple[float, float
 
 
 @torch.inference_mode()
-def mend(e: example.Example, a: float, b: float, sounds: list[list[str]], singer: sing.Singer, notes: str = "",
-         st: sing.Style | None = None, clean: bool = False, steps: int = 8, around: float = 5.0
-         ) -> tuple[np.ndarray, dict]:
-    """The recording with new sounds between a and b seconds, at its own level, and the new labels."""
-    st = st or sing.Style(tune=0.4)
-    clip = fit(e, a, b, sounds, notes, singer, st)
+def performed(e: example.Example, clip: dict, lo: int, hi: int, i: int, j: int, singer: sing.Singer, st: sing.Style,
+              hand: take.Hand | None = None) -> tuple[dict, np.ndarray, np.ndarray, tuple, dict]:
+    """The frames lo to hi with a performance between i and j that goes on from what is on both sides: the frames, which
+    of them are new, pitch, the other curves (their second and third are level and breath), and what else a take
+    says."""
     whole = example.Example(e.x, e.gain, clip, e.f0, e.voiced, e.loud, e.noise, e.mel, e.lang, e.tuning)
-    i, j = int(np.floor(a * FPS)), int(np.ceil(b * FPS))
-    lo, hi = max(0, i - int(around * FPS)), min(e.n, j + int(around * FPS))
     f = whole.frames(lo, hi, singer.dev)
     n = hi - lo
     known = torch.ones(1, n, device=singer.dev)
-    known[:, i - lo - EDGE:j - lo + EDGE] = 0
+    known[:, max(0, i - lo - EDGE):j - lo + EDGE] = 0
     # pitch, level and breath go on from both sides
     off = 2 ** (-e.tuning / 12)
     who = singer.who(singer.perf, {})
@@ -217,36 +235,119 @@ def mend(e: example.Example, a: float, b: float, sounds: list[list[str]], singer
     made = np.where(note > 0, 440 * 2 ** ((note + bend + e.tuning - 69) / 12), 0)
     f0 = np.where(here, made, f0).astype(np.float32)
     f0 = example.fill(f0)
+    more: dict = {}
+    if hand:
+        f0, curves, more = _tell(whole, clip, lo, hi, here, f0, curves, hand, st.diction)
+        f |= {k: torch.from_numpy(v)[None].to(singer.dev) for k, v in more.items()}
+    return f, here, f0, curves, more
+
+
+@torch.inference_mode()
+def mend(e: example.Example, a: float, b: float, sounds: list[list[str]], singer: sing.Singer, notes: str = "",
+         st: sing.Style | None = None, clean: bool = False, steps: int = 8, around: float = 5.0,
+         hand: take.Hand | None = None, own: float = 0.0) -> tuple[np.ndarray, dict]:
+    """The recording with new sounds between a and b seconds, at its own level, and the new labels.
+
+    hand: what is asked of the new notes, by a take or by habits; afterwards what was sung. own: how much of the
+    habits of the notes around the hole."""
+    st = st or sing.Style(tune=0.4)
+    clip = fit(e, a, b, sounds, notes, singer, st)
+    if hand:
+        clip = place(e, clip, a, b, hand, own)
+    return into(e, clip, a, b, singer, st, clean, steps, around, hand), clip
+
+
+@torch.inference_mode()
+def picture(singer: sing.Singer, f: dict, here: np.ndarray, f0: np.ndarray, curves: tuple, more: dict, st: sing.Style,
+            clean: bool, steps: int) -> tuple[torch.Tensor, torch.Tensor]:
+    """The mel of a stretch of the recording with new sounds where `here` is, and its pitch."""
+    ph = f["ph"][0].cpu().numpy()
 
     def t(v: np.ndarray) -> torch.Tensor:
         return torch.from_numpy(np.asarray(v, np.float32))[None].to(singer.dev)
 
     core = np.isin(ph, sing.VOWEL) & (f["since"][0].cpu().numpy() >= 2) & (f["until"][0].cpu().numpy() > 2)
-    plain = 0 if st.diction is None else 1 + round(254 * st.diction)
+    plain = take.plainness(st.diction)
     g = f | sing.lean(f) | dict(
-        f0=t(f0), known=known, know_loud=t(core | ~here), know_noise=t(core & here),
+        f0=t(f0), known=t(~here), know_loud=t(core | ~here), know_noise=t(core & here),
         who=singer.who(singer.voice, {}), shift=torch.zeros(1, device=singer.dev),
         loud=t(np.where(here, curves[1], f["loud"][0].cpu().numpy())),
         noise=t(np.where(here, curves[2], f["noise"][0].cpu().numpy())),
         air=torch.full((1,), int(not clean), device=singer.dev),
         lang=torch.full_like(f["lang"], len(LANGS)),  # it would sound like those who sang it for the models
-        clear=t(np.where(here & ~np.isin(ph, sing.VOWEL + sing.REST), plain, 0)).long())
-    m = singer.voice.paint(g, steps=steps, seed=st.seed, push=st.push, size=min(1024, max(256, -(-n // 64) * 64)))
-    y = singer.voc.long(m, g["f0"])[0].float().cpu().numpy()
+        clear=t(np.where(here & ~np.isin(ph, sing.VOWEL + sing.REST), more.get("clear", plain), 0)
+                ).long())
+    g = {k: v for k, v in g.items() if k not in ("to", "much", "breath")}
+    size = min(1024, max(256, -(-len(ph) // 64) * 64))
+    return singer.voice.paint(g, steps=steps, seed=st.seed, push=st.push, size=size,
+                              lap=min(256, size // 2)), g["f0"]
+
+
+@torch.inference_mode()
+def into(e: example.Example, clip: dict, a: float, b: float, singer: sing.Singer, st: sing.Style, clean: bool = False,
+         steps: int = 8, around: float = 5.0, hand: take.Hand | None = None) -> np.ndarray:
+    """The recording with what the labels say between a and b seconds sung anew."""
+    i, j = int(np.floor(a * FPS)), int(np.ceil(b * FPS))
+    lo, hi = max(0, i - int(around * FPS)), min(e.n, j + int(around * FPS))
+    n = hi - lo
+    f, here, f0, curves, more = performed(e, clip, lo, hi, i, j, singer, st, hand)
+    if st.colour:
+        seen = {k: f[k][0].cpu().numpy() for k in ("ph", "since", "until")} | dict(
+            f0=f0, loud=curves[1], noise=curves[2], voiced=here)  # of what is there already nothing is measured
+        curves = *curves[:2], np.where(here, tint.breathe(st.colour, seen), curves[2])
+    m, heights = picture(singer, f, here, f0, curves, more, st, clean, steps)
+    if st.colour:
+        m = torch.where(torch.from_numpy(here)[None, :, None].to(m.device), tint.lay(st.colour, m, seen, few=FEW), m)
+    y = singer.voc.long(m, heights)[0].float().cpu().numpy()
     y = (y - buzz(y.astype(float))).astype(np.float32)
+    if "breath" in more:  # as loud as the take has it
+        ask = more["breath"]
+        up = np.where(np.isfinite(ask), sing._breaths(f["ph"][0].cpu().numpy(), y, st.seed, ask), 0)
+        y = y * np.repeat(10 ** (up / 20), HOP)[:len(y)].astype(np.float32)
     x = e.x[lo * HOP:hi * HOP]
     pitch = (float(f0[max(0, i - lo - 4)]), float(f0[min(n - 1, j - lo + 4)]))
     p, q = int(a * SR) - lo * HOP, int(b * SR) - lo * HOP
     if not clean:
         y = y + hiss(x, y, p, q, st.seed)
+    y = y * min(1.0, TOP * e.gain / max(1e-9, float(np.abs(y[max(0, p - FADE):q + FADE]).max())))
     out = e.x.copy()
     out[lo * HOP:hi * HOP] = join(x, y, p, q, pitch)
-    return out / e.gain, clip
+    return out / e.gain
+
+
+def place(e: example.Example, clip: dict, a: float, b: float, hand: take.Hand, own: float) -> dict:
+    """The labels with the notes of the hole where the hand wants them, and the hand knows its notes."""
+    row, said, _ = take.heard(e, clip)
+    inside = [k for k, n in enumerate(row) if a - 0.01 <= n.at < b - 0.01]
+    if not inside:
+        raise ValueError("no note begins in the hole")
+    hand.row, hand.only, hand.first = row, range(inside[0], inside[-1] + 1), 1 - inside[0]
+    hand.take.fits(range(1, len(hand.only) + 1))
+    if own:
+        hand.habit = manner.beside(row, said, hand.only)
+        hand.habit.amount = own
+    return chain.clip(row, e.n / FPS, clip) if hand.place() else clip
+
+
+def _tell(e: example.Example, clip: dict, lo: int, hi: int, here: np.ndarray, f0: np.ndarray, curves: tuple,
+          hand: take.Hand, diction: float | None) -> tuple[np.ndarray, tuple, dict]:
+    """The performer's curves for the hole with what is asked for in them. The notes around it are read with them,
+    and stay."""
+    off, full = 2 ** (-e.tuning / 12), [v.astype(float).copy() for v in (example.fill(e.f0), e.loud, e.noise)]
+    full[0][lo:hi] = f0
+    for v, c in zip(full[1:], curves[1:]):
+        v[lo:hi] = np.where(here, c, v[lo:hi])
+    ph, voiced = chain.label_frames(clip, e.n)["ph"], e.voiced.copy()
+    voiced[lo:hi] = np.where(here, 1, voiced[lo:hi])
+    x, loud, noise = hand.lay(ph, full[0] * off, full[1], full[2], voiced)
+    clear = np.where(np.isin(ph, sing.VOWEL + sing.REST), 0, take.plainness(diction))
+    more = {k: v[lo:hi] for k, v in hand.also(ph, clear).items()}
+    return np.where(here, x[lo:hi] / off, f0).astype(np.float32), (curves[0], loud[lo:hi], noise[lo:hi]), more
 
 
 def by_times(e: example.Example, text: str, singer: sing.Singer, st: sing.Style) -> example.Example:
     """The recording with labels made from the times of its vowels, the consonants where a singer would put them."""
-    text, at = example.hints(text)
+    text, at, _ = example.hints(text)
     said = example.spell(text, e.lang)
     if [len(t) for t in at] != [max(1, words.count(w)) for w in said]:
         raise ValueError("every word needs the time of each of its vowels: " + " ".join(
@@ -268,13 +369,32 @@ def by_times(e: example.Example, text: str, singer: sing.Singer, st: sing.Style)
     return example.Example(e.x, e.gain, clip, e.f0, e.voiced, e.loud, e.noise, e.mel, e.lang, e.tuning)
 
 
+def still(ph: np.ndarray, sung: np.ndarray) -> np.ndarray:
+    """The labels of an old recording lie: somebody may sing on where a rest begins, or already where it ends. There it
+    is no rest. What sounds in the midst of one is what the orchestra left behind."""
+    ph, most = ph.copy(), round(mislabel.MOST)
+    for a, c in sing._runs(ph == phones.ID[phones.SIL]):
+        i, j = a, c
+        while a and i < min(c, a + most) and sung[i]:
+            i += 1
+        while c < len(ph) and j > max(i, c - most) and sung[j - 1]:
+            j -= 1
+        ph[a:i] = ph[j:c] = phones.ID["a"]
+    return ph
+
+
 @torch.inference_mode()
 def anew(e: example.Example, singer: sing.Singer, st: sing.Style | None = None, steps: int = 8,
-         transpose: float = 0.0, worn: bool = False) -> np.ndarray:
+         transpose: float = 0.0, worn: bool = False, said: bool = True, lost: float | None = None) -> np.ndarray:
     """The whole recording sung again in the same way, as in a dry studio: by the same singer, or by st.voice.
 
-    worn: its consonants are lost. It is not listened to then sound by sound, but only shows whose voice it is."""
+    worn: its consonants are lost. A voice that never met such recordings does not listen to it then sound by sound,
+    but only hears whose voice it is. said: the words are known; else a voice that did goes by its ears alone.
+    lost: Hz from which on nothing of the singer is left, 0 if nothing is lost; found out if it is not said. A voice
+    with holes is told so. It would take the gap for the singer's tone and sing it, too."""
     st = st or sing.Style()
+    hears = singer.voice.shape.holes and not st.voice  # it has learnt from worn recordings
+    worn, said = worn and not hears, said or not hears
     f = e.frames(device=singer.dev)
 
     def t(v: np.ndarray) -> torch.Tensor:
@@ -282,41 +402,75 @@ def anew(e: example.Example, singer: sing.Singer, st: sing.Style | None = None, 
 
     ph, f0, loud, noise = (f[k][0].cpu().numpy().copy() for k in ("ph", "f0", "loud", "noise"))
     core = np.isin(ph, sing.VOWEL) & (f["since"][0].cpu().numpy() >= 2) & (f["until"][0].cpu().numpy() > 2)
+    clear = t(np.where(np.isin(ph, sing.VOWEL + sing.REST), 0, take.plainness(st.diction))).long()
     f0 *= 2 ** (transpose / 12)
     if not st.voice and not worn:
         known = torch.ones(1, e.n, device=singer.dev)
+        end = (treble.ends(e.x) if lost is None else lost) if hears else None
+        there = known[..., None] * torch.from_numpy(BANDS < end).to(known) if end else known
+        seen, breath = {}, {}
+        if st.colour:  # how much breath there is in the tone is not to be learnt from a recording that hisses
+            seen = tint.frames(f | dict(f0=t(f0)))
+            seen["noise"] = tint.usual_air(seen)
+            breath = dict(noise=t(tint.breathe(st.colour, seen)), know_noise=t(core))
         m = singer.voice.paint(f | dict(
-            who=singer.who(singer.voice, {}), lang=torch.full_like(f["lang"], len(LANGS)), known=known, f0=t(f0),
-            know_loud=t(core), know_noise=0 * known, shift=known[:, 0] * st.body, air=0 * known[:, 0].long()),
+            who=singer.who(singer.voice, {}), lang=torch.full_like(f["lang"], len(LANGS)), known=there, f0=t(f0),
+            know_loud=t(core), know_noise=0 * known, shift=known[:, 0] * st.body, air=0 * known[:, 0].long(),
+            know_words=known[:, 0] * said, clear=clear * int(hears and said)) | breath,
             steps=steps, seed=st.seed, push=st.push, anew=True)
+        if hears and said and st.diction is not None:  # an s that the medium took cannot be heard, only known
+            m = sing._sharpen(m, ph, loud, st.diction)
     hum = np.full(e.n, -99.0)
     if e.lang in (*sing.HUMMED, "de"):
         hum = sing._hum(ph, f0, loud, noise, e.lang in sing.HUMMED)
     if st.voice or worn:
-        plain = 0 if st.diction is None else 1 + round(254 * st.diction)
         del f["heard"]
         f |= dict(hum=t(hum), f0=t(f0), loud=t(loud), noise=t(noise), know_noise=t(0 * core), bel=0 * f["bel"] + st.bel,
                   know_loud=t(core | np.isin(ph, sing.VOICED) & (hum > -90)), air=torch.zeros_like(f["ph"][:, 0]),
-                  clear=t(np.where(np.isin(ph, sing.VOWEL + sing.REST), 0, plain)).long())
+                  clear=clear)
         return singer.sound(f, replace(st, clean=True), steps, e if worn and not st.voice else None)[0] / e.gain
-    m = sing._draw(m, ph, f0, hum)
-    y = singer.voc.long(m, t(f0))[0].float().cpu().numpy()
+    if not hears:  # nor a hum where they say so
+        m = sing._draw(m, ph, f0, hum)
+    y = singer.voc.long(singer.dressed(m, seen, st) if st.colour else m, t(f0))[0].float().cpu().numpy()
     y = y - buzz(y.astype(float))
-    return (y * sing._hush(ph, len(y))).astype(np.float32) / e.gain
+    if hears:
+        level = loudness(torch.from_numpy(y.astype(np.float32))[None])[0].numpy()
+        ph = still(ph, level > np.percentile(level, 95) - 30)
+    return (y * sing._hush(ph, len(y)) if said else y).astype(np.float32) / e.gain
 
 
+def told_lost(text: str, long: int) -> float:
+    """--lost: Hz, or the same stretch, of so many samples, as it was before somebody took the singer out of it."""
+    try:
+        return float(text)
+    except ValueError:
+        x = load(text)
+    if abs(len(x) - long) > SR / 2:
+        raise ValueError(f"{text} has to be the same stretch: it has {len(x) / SR:.1f} s, the voice {long / SR:.1f}")
+    return treble.ends(x) or 0.0
+
+
+@plainly
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("recording", type=Path)
-    p.add_argument("out", type=Path)
+    p.add_argument("out", type=new(*SOUNDS))
     p.add_argument("--lang", required=True)
     p.add_argument("--words", default="")
     p.add_argument("--hole", nargs=2, type=float)
     p.add_argument("--notes", default="")
     p.add_argument("--clean", action="store_true")
+    p.add_argument("--lost", metavar="HZ or FILE", help="with --clean: nothing of the singer is left above, 0 if "
+                   "nothing is lost; or the same stretch before the singer was taken out of it, where it can be seen")
+    p.add_argument("--treble", nargs="?", type=float, const=0.0, metavar="HZ")
+    p.add_argument("--take", type=Path, help="how the new notes are to be sung, see vox/take.py")
+    p.add_argument("--write-take", type=new(".json"), help="where to write down how they were sung")
+    p.add_argument("--habits", default="", help="a file of vox.manner, or own: the habits of the notes around the hole")
+    p.add_argument("--colour", default="", help="a file of vox.colour, a singer, or own: the colour of the recording")
     p.add_argument("--singer", nargs="+", default=[], help="who is to sing the recording; a mix as in vox.render")
     p.add_argument("--transpose", type=float, default=0.0)
-    p.add_argument("--push", type=float, help="above 1 the words are exaggerated; 2.2 if their times are given, else 1")
+    p.add_argument("--push", type=float, help="above 1 the words are exaggerated; 2.2 if their times are given, 1.6 if "
+                   "a voice that has learnt from old recordings sings one anew, else 1")
     p.add_argument("--tries", type=int, default=1, help="with --singer or given times: as in vox.render")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--voice", default="voice2")
@@ -327,8 +481,20 @@ def main() -> None:
     parts = re.fullmatch(r"(.*?)\{(.*)\}(.*)", o.words, re.S)
     if o.hole and not parts:
         p.error("put the words to be sung in braces: cara sposa, {amante} cara")
-    if bool(o.hole) + bool(o.singer) + (o.clean and not o.hole) != 1:
-        p.error("what is to be done? --hole FROM TO, or --clean, or both, or --singer NAME")
+    if bool(o.hole) + bool(o.singer) + (o.clean and not o.hole) + (o.treble is not None) != 1:
+        p.error("what is to be done? --hole FROM TO, or --clean, or both, or --treble, or --singer NAME")
+    whole = not o.hole and o.treble is None
+    for option, said, does, what in (
+            ("--take, --write-take and --habits are", o.take or o.write_take or o.habits, o.hole, "a --hole"),
+            ("--notes is", o.notes, o.hole, "a --hole"),
+            ("--transpose is", o.transpose, whole, "--clean and --singer"),
+            ("--colour is", o.colour, o.treble is None, "--clean, --singer and a --hole"),
+            ("--lost is", o.lost, not o.hole and not o.singer, "--clean and --treble, without a hole"),
+            ("--tries is", o.tries > 1, whole and (o.singer or "@" in o.words), "--singer and for given times")):
+        if said and not does:
+            p.error(f"{option} for {what}")
+    if colour.is_own(o.colour) and not o.hole:
+        p.error("--colour own is for a --hole")
     if o.device != "cpu":
         from . import polite
         polite.claim()
@@ -338,15 +504,39 @@ def main() -> None:
     if o.hole:
         left, mid, right = (example.spell(w, o.lang) for w in parts.groups())
         e = example.listen(o.recording, o.lang, device=o.device, hole=tuple(o.hole), beside=(left, right))
-        y, clip = mend(e, *o.hole, mid, sing.Singer(o.voice, o.perf, o.time, o.device), o.notes, st, o.clean)
+        st.colour = colour.asked(o.colour, e) if o.colour else None
+        if st.colour and st.colour.tone:
+            p.error("a tone is found on a whole piece; in a --hole --colour own has that of the recording around it")
+        habits, much = manner.amount(o.habits)
+        own = habits == "own"
+        hand = take.Hand(take.load(o.take) if o.take else take.Take(), [], seed=o.seed,
+                         habit=manner.asked(o.habits) if o.habits and not own else None
+                         ) if o.take or o.write_take or o.habits else None
+        y, clip = mend(e, *o.hole, mid, sing.Singer(o.voice, o.perf, o.time, o.device), o.notes, st, o.clean,
+                       hand=hand, own=much if own else 0.0)
     else:
+        st.colour = colour.asked(o.colour) if o.colour else None
         e = example.listen(o.recording, o.lang, o.words, o.device)
         singer = sing.Singer(o.voice, o.perf, o.time, o.device)
-        if worn:
+        hears = singer.voice.shape.holes and not mix  # by its ears, and where they fail by the words
+        if hears and o.words:
+            st.push = o.push or 1.6
+        elif worn:
             e = by_times(e, o.words, singer, st)
-        y, clip = anew(e, singer, st, transpose=o.transpose, worn=worn), e.clip
+        lost = told_lost(o.lost, len(e.x)) if o.lost else None
+        if o.treble is None:
+            y = anew(e, singer, st, transpose=o.transpose, worn=worn, said=bool(o.words), lost=lost)
+        elif hz := o.treble or treble.WHOLE * ((treble.ends(e.x) if lost is None else lost) or 0):
+            print(f"from {hz:.0f} Hz on")
+            y = treble.add(e, singer, hz, st, said=bool(o.words))
+        else:
+            p.error("this recording has its treble; say from where on it is to be sung: --treble HZ")
+        clip = e.clip
     peak = float(np.abs(y).max())
-    save(o.out, y / peak * 0.99 if peak > 0.99 else y, SR)
+    save(o.out, y / peak * TOP if peak > TOP and not o.hole else y, SR)
+    if o.write_take:
+        full = hand.full(o.lang, e.n / FPS)
+        replace(full, notes=[d for d in full.notes if 1 <= d["n"] <= len(hand.only)]).save(o.write_take)
     print(" ".join(f"{q}@{u:.2f}" for q, u in zip(clip["ph"], clip["t0"])))
 
 

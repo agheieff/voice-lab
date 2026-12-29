@@ -12,6 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
+import scipy.sparse
 import soundfile as sf
 import soxr
 import torch
@@ -24,17 +25,42 @@ FPS = SR / HOP
 WINDOWS = (1536, 1620, 1728, 1800, 1920, 2160, 2304, 2400, 2560, 2700)
 
 
-def load(path: str | Path, sr: int = SR) -> np.ndarray:
+def _frames(f: sf.SoundFile, n: int | None) -> np.ndarray:
+    """The next n frames, or all there are. A flac that was written into a pipe does not know how many it has."""
+    if n is not None or len(f) < 1 << 40:
+        return f.read(-1 if n is None else n, dtype="float32", always_2d=True)
+    out = []
+    while len(x := f.read(1 << 20, dtype="float32", always_2d=True)):
+        out.append(x)
+    return np.concatenate(out)
+
+
+def load(path: str | Path, sr: int = SR, mono: bool = True, span: tuple[float, float] | None = None) -> np.ndarray:
+    """(n,), or (2, n) if not mono; span: only these seconds."""
+    a, long = (span[0], span[1] - span[0]) if span else (0.0, None)
     try:
-        x, rate = sf.read(path, dtype="float32", always_2d=True)
-    except sf.LibsndfileError:  # a telephone's m4a, the sound of a film
-        if not Path(path).is_file() or not shutil.which("ffmpeg"):
-            raise
-        y = subprocess.run(["ffmpeg", "-v", "error", "-i", f"file:{path}", "-vn", "-ac", "1", "-ar", str(sr),
-                            "-f", "f32le", "-"], check=True, stdout=subprocess.PIPE).stdout
-        return np.frombuffer(y, "<f4").copy()
-    x = x.mean(1)
-    return x if rate == sr else soxr.resample(x, rate, sr, quality="HQ")
+        with sf.SoundFile(path) as f:
+            f.seek(min(int(a * f.samplerate), len(f)))
+            rate = f.samplerate
+            x = _frames(f, None if long is None else int(long * rate))
+    except sf.LibsndfileError as e:  # a telephone's m4a, the sound of a film
+        if not Path(path).is_file():
+            raise FileNotFoundError(f"no {path}") from None
+        if not shutil.which("ffmpeg"):
+            raise ValueError(f"{path} cannot be read without ffmpeg: {e.error_string}") from None
+        cut = ["-ss", str(a), "-t", str(long)] if span else []
+        got = subprocess.run(["ffmpeg", "-v", "error", *cut, "-i", f"file:{path}", "-vn", "-ac", "1" if mono else "2",
+                              "-ar", str(sr), "-f", "f32le", "-"], stdout=subprocess.PIPE)
+        if got.returncode:
+            raise ValueError(f"no sound can be read from {path}")
+        y = np.frombuffer(got.stdout, "<f4").copy()
+        return y if mono else y.reshape(-1, 2).T
+    x = x.mean(1) if mono else (np.repeat(x, 2, 1) if x.shape[1] == 1 else x[:, :2])
+    return (x if rate == sr else soxr.resample(x, rate, sr, quality="HQ")).T
+
+
+# the endings of the files that save can write
+SOUNDS = tuple(f".{k.lower()}" for k in sf.available_formats() if sf.check_format(k, "PCM_24"))
 
 
 def save(path: str | Path, x: np.ndarray, sr: int = SR, subtype: str = "PCM_24") -> None:
@@ -81,6 +107,26 @@ def bright(m: torch.Tensor) -> np.ndarray:
     return 10 * np.log10((np.exp(2 * m.double().cpu().numpy()) * wide).sum(1) + 1e-12)
 
 
+@lru_cache
+def _few(n: int) -> scipy.sparse.csr_matrix:
+    """The filters for a processor: 98 of 100 numbers in them are zeros, which it need not multiply."""
+    bank = _bank("cpu").numpy()
+    top = min(n // 2 + 1, int(np.flatnonzero(bank.any(0))[-1]) + 1)
+    return scipy.sparse.csr_matrix(bank[:, :top] * np.float32(NFFT / n))
+
+
+def _mel(y: np.ndarray, n: int) -> torch.Tensor:
+    """The same on a processor, a few frames at a time: they stay in its cache, which makes it five times as fast."""
+    rows = np.lib.stride_tricks.sliding_window_view(y, n, -1)[:, ::HOP]
+    window, bank = torch.hann_window(n).numpy(), _few(n)
+    out = np.empty((*rows.shape[:2], MELS), np.float32)
+    for row, m in zip(rows, out):
+        for i in range(0, len(m), 32):
+            s = torch.fft.rfft(torch.from_numpy(row[i:i + 32] * window)).numpy()
+            m[i:i + 32] = (bank @ np.abs(s[:, :bank.shape[1]]).T.copy()).T
+    return torch.from_numpy(np.log(np.maximum(out, 1e-5, out=out), out=out))
+
+
 def mel(x: torch.Tensor, shift: float = 0.0) -> torch.Tensor:
     """(B, samples) -> (B, frames, 128) natural-log mel.
 
@@ -91,6 +137,8 @@ def mel(x: torch.Tensor, shift: float = 0.0) -> torch.Tensor:
     n = int(round(NFFT * factor))
     pad = n - HOP
     y = F.pad(x[:, None], (pad // 2, (pad + 1) // 2), mode="reflect")[:, 0]
+    if y.device.type == "cpu" and not y.requires_grad:
+        return _mel(y.numpy(), n)
     s = torch.stft(y, n, HOP, n, torch.hann_window(n, device=x.device), center=False,
                    return_complex=True).abs()
     if n != NFFT:

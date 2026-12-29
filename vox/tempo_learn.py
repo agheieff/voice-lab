@@ -118,7 +118,7 @@ def main() -> None:
         played.append((p, rows))
     manner = learnt(played, o.about, tempo.load(o.near))
     o.out.write_text(json.dumps(manner, ensure_ascii=False, indent=1) + "\n", "utf-8")
-    print(f"{o.out}: explains {manner['measured']['explained_beats']:.0%} of the tempo from beat to beat")
+    print(f"{o.out}: explains {max(0, manner['measured']['explained_beats']):.0%} of the tempo from beat to beat")
 
 
 if __name__ == "__main__":

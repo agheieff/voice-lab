@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import sys
 import zipfile
@@ -76,6 +77,23 @@ def test_a_note_lights_up_when_it_sounds_and_stands_at_the_fixed_place(tmp_path:
     assert max(b for (a, b), n in zip(roll.spans.values(), roll.score.notes.values()) if n.q < 8) < 5.1  # then silence
     alone = Roll(path, SMALL, {}, dict(clock=CLOCK))  # nobody goes against the beat
     assert {round(a, 6) for (a, _), n in zip(alone.spans.values(), alone.score.notes.values()) if n.q == 8} == {5.5}
+
+
+def test_words_of_a_second_voice_on_the_staff_stand_under_the_first(tmp_path: Path) -> None:
+    def lines(together: bool) -> set[int]:
+        """Where the words of the lower voice stand. It sings with the upper one, or by turns with it."""
+        def both(m: re.Match) -> str:
+            low = re.sub(r"<attributes>.*</attributes>", "", m[2]).replace("<voice>1", "<voice>2").replace("la<", "lu<")
+            voices = [m[2], low] if together else [low if int(m[1]) % 2 == 0 else m[2]]
+            return f'<measure number="{m[1]}">{"<backup><duration>8</duration></backup>".join(voices)}</measure>'
+
+        path = tmp_path / "x.musicxml"
+        path.write_text(re.sub(r'<measure number="(.)">(.*?)</measure>', both, score("Both")), "utf-8")
+        words = Roll(path, SMALL, {}).space.lyrics[0]
+        assert len(words) == (32 if together else 16)
+        return {w.line for w in words if w.note.words[0].text == ("lu",)}
+
+    assert lines(together=True) == {1} and lines(together=False) == {0}
 
 
 def test_the_pieces_here_can_be_drawn() -> None:

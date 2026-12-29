@@ -1,5 +1,5 @@
 {
-  "about": "Gerhard Hüsch and his pianist, 1933, Schubert's Winterreise; beats after the Schubert Winterreise Dataset, CC BY 3.0",
+  "about": "the tempo of a recording of Schubert's Winterreise, 1933; beats from the Schubert Winterreise Dataset, CC BY 3.0",
   "habits": {
     "whole": {"crest": 0.6, "start": -6.4, "end": 15.0},
     "section": {"crest": 0.8, "start": -3.1, "end": -0.5},

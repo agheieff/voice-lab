@@ -142,7 +142,7 @@ def lights(film: Path, look: Look, part: dict) -> list[str]:
 def due(times: dict, roll: Roll) -> dict[str, float]:
     """At which second of the piece every note begins, from the clock alone."""
     points, sung = times["clock"], times.get("sung", {})
-    starts = {(who, round(q * 48)): begin for who, rows in sung.items() for q, begin, _ in rows}
+    starts = {(who, round(q * 48)): begin for who, rows in sung.items() for q, begin, _ in reversed(rows)}
     out = {}
     for n in roll.score.notes.values():
         if n.rest or n.grace or n.before:

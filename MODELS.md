@@ -2,9 +2,9 @@
 
 ## The models
 
-They are files of the release [s02](https://github.com/agheieff/voice-lab/releases/tag/s02), 0.4 GB; `python -m vox.fetch`
-gets them and compares their checksums. All were trained here, on 27 and 28 December 2026, `voice2` beginning with the
-first voice of 26 December, the others from nothing.
+They are files of the release [s02](https://github.com/agheieff/voice-lab/releases/tag/s02), 0.4 GB;
+`python -m vox.fetch` gets them and compares their checksums. All were trained here, on 27 and 28 December 2026,
+`voice2` beginning with the first voice of 26 December, the others from nothing.
 
 | File | What it is | Parameters | Learnt from |
 | --- | --- | --- | --- |
@@ -17,12 +17,28 @@ first voice of 26 December, the others from nothing.
 
 The first models, `voice1.pt` and its companions, stay in the release
 [s01](https://github.com/agheieff/voice-lab/releases/tag/s01), for the code of that version. Two of them still serve
-training: `aligner.pt` to find the sounds of VocalSet, `voice1.pt` as the beginning of `voice2`. `python -m vox.fetch
-train` gets those.
+training: `aligner.pt` to find the sounds of VocalSet, `voice1.pt` as the beginning of `voice2`.
+`python -m vox.fetch train` gets those.
 
-A model file holds the weights, the names of the singers as the data sets give them (such as `IT-Bass-1`), and the
-list of the clips kept out of the training. `VS-f1` to `VS-f9` and `VS-m1` to `VS-m11` sang mostly exercises for
-VocalSet and have no manner of singing in `perf2`; `--manner` borrows another singer's.
+A model file holds the weights, the names of the singers as the data sets give them (such as `IT-Bass-1`), and the list
+of the clips kept out of the training. `VS-f1` to `VS-f9` and `VS-m1` to `VS-m11` sang mostly exercises for VocalSet and
+have no manner of singing in `perf2`; `--manner` borrows another singer's.
+
+Smaller files lie beside the code, in `vox/`. None holds a recording or a single note of anybody:
+
+| File | What it is | Computed from |
+| --- | --- | --- |
+| `cards.npz` | the colour of each of the 60 singers, an average ([COLOUR.md](COLOUR.md)) | GTSinger, VocalSet, M4Singer, by `python -m vox.hue it de fr es en ru ja ko zh vs m4`, copied from `data/models` |
+| `colour.json` | how vowels, breath and hisses are in general | the 40 singers of GTSinger and VocalSet, by `general` of `vox/timbre.py` |
+| `tones.json` | how strong the first overtone, the treble and the singer's formant are, by height, for three schools of singing ([COLOUR.md](COLOUR.md#a-tone)) | nine women and ten men of VocalSet, where they sing out; the women's first overtone from their songs; by `python -m vox.tone_read` |
+| `habits.json` | how notes are sung in general, and by `perf2` | 22 singers of GTSinger and M4Singer, by `vox/general.py` |
+| `inventory.json`, `singers.json` | the sounds of every language; the range of 38 singers and how wide their vibrato gets | GTSinger and M4Singer |
+| `like_room.npz` | five small networks that read a hall out of a recording | singers of GTSinger and VocalSet, voices made here, and players put together from single notes (sources below), all set into halls by `vox/hall.py` |
+| `like_medium.npz` | five that read a disc, a tape, a telephone | singers of GTSinger and VocalSet, two in three with one of 27 orchestral recordings of Musopen under them, all put through media by `vox/wear.py` |
+| `tempi/*.json` | how the tempo moves in six recordings, a few dozen numbers for each | the recordings, which are not included |
+
+What `vox.manner`, `vox.colour`, `vox.take` or `vox.like` read from somebody's recording describes that person. Ask
+before you pass it on.
 
 [README.md](README.md) says how good they are and where they fail.
 
@@ -37,9 +53,18 @@ VocalSet and have no manner of singing in `perf2`; `--manner` borrows another si
 | [SingingVocoders](https://github.com/openvpi/SingingVocoders), OpenVPI Team | `vox/vocoder.py` is a port of it | [MIT](licenses/SingingVocoders.txt) |
 | [RMVPE](https://github.com/Dream-High/RMVPE), Haojie Wei and others, 2023 | the pitch of recordings, also for training and measuring; `vox/rmvpe.py` is a rewriting of it | [Apache 2.0](licenses/RMVPE.txt) |
 | [Weights for it](https://github.com/yxlllc/RMVPE/releases/tag/230917), yxlllc | the same | none stated |
+| [BS-RoFormer, epoch 317](https://github.com/TRvlvr/model_repo/releases/tag/all_public_uvr_models), weights by viperx | takes singers out of an orchestra; `colab/separate.py` fetches it and runs it with [audio-separator](https://github.com/karaokenerds/python-audio-separator) (MIT). What it left of 48 mixtures with singers of GTSinger and VocalSet is imitated by numbers in `vox/wear.py` | none stated |
 | [MFA dictionaries](https://github.com/MontrealCorpusTools/mfa-models), Montreal Corpus Tools | French, German, English, Spanish and Russian words | CC BY 4.0 |
 | [SingMOS-Pro](https://github.com/South-Twilight/SingMOS), Yuxun Tang and others, 2025 | `vox.judge`; not needed to sing | MIT |
-| [Schubert Winterreise Dataset 2.1](https://zenodo.org/records/10839767), Christof Weiß and others, 2021 | when the beats come in two recordings, from which `vox/tempi/huesch-1933.json` and `fischer-dieskau-1955.json` were read; none of it is included | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
+| [Choral Singing Dataset](https://zenodo.org/records/2649950), version 5, Helena Cuesta, Emilia Gómez, Agustín Martorell and Felipe Loáiciga, 2019 | four strangers for the table of [COLOUR.md](COLOUR.md#how-near); no model learnt from it, none of it is included | CC BY-NC 4.0 |
+| [Schubert Winterreise Dataset 2.1](https://zenodo.org/records/10839767), Christof Weiß and others, 2024 | when the beats come, for the two `vox/tempi/winterreise-*.json`, and the notes of nine singers, for the German numbers of [DECLAIM.md](DECLAIM.md); none of it is included | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
+| [MazurkaBL](https://github.com/katkost/MazurkaBL), Katerina Kosta, Oscar F. Bandtlow and Elaine Chew, 2018 | when the beats come in mazurkas by 17 pianists, only for the comparison in [TEMPO.md](TEMPO.md#how-good-it-is); none of it is included | [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) |
+| [ssl-singer-identity](https://github.com/SonyCSLParis/ssl-singer-identity), Bernardo Torres and others, 2023, and [WeSpeaker](https://github.com/wenet-e2e/wespeaker), Hongji Wang and others, 2023 | say who sings, for the table of [COLOUR.md](COLOUR.md#how-near); none of it is included | MIT; Apache 2.0 |
+| [Orchestral recordings](https://archive.org/details/musopen-lossless-dvd-flac), Musopen, 2012 | under the singers from whom `like_medium.npz` was learnt; none of it is included | [Public Domain Mark 1.0](https://creativecommons.org/publicdomain/mark/1.0/) |
+| [Single notes](https://doi.org/10.14279/depositonce-5861.2) of historical instruments, TU Berlin and RWTH Aachen, Stefan Weinzierl, Michael Vorländer and others, 2017 | the players from whom `like_room.npz` was learnt; none of it is included | CC BY-NC-SA 4.0 |
+| Also [VCSL](https://github.com/sgossner/VCSL), Versilian Studios: harpsichord | the same | CC0 |
+| [Iowa Musical Instrument Samples](https://theremin.music.uiowa.edu/MIS.html), Lawrence Fritts: guitar | the same | free for any use, says the site |
+| [The bitKlavier Grand](https://bitklavier.com/the-bitklavier-grand/), Dan Trueman, Andrés Villalta and others, Princeton University, 2021 | the same | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | [*Après un rêve*](https://musescore.com/user/27638568/scores/6810863), OpenScore Lieder Corpus, transcribed by ashmoggs | `songs/apres/score.musicxml`, unchanged | CC0 |
 | [*Cara sposa*](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=1308), typeset by Björn Sothmann for Mutopia | `songs/cara/score.musicxml`: the first part of the aria, converted; the double basses have a line of their own, and the bowing is ours | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) |
 | *Cruda Amarilli* (1605), `madrigal.5.1` of the [music21](https://github.com/cuthbertLab/music21) corpus, after the edition Ut Orpheus ODH 19A | only the pitches and lengths, in `songs/cruda/score.musicxml`; the words are laid under them anew, and notes held over a bar are tied again | the file states none; the corpus warns of possible limits on commercial use |
@@ -54,12 +79,16 @@ OFL 1.1); neither is included, uv fetches them. `vox/muon.py` follows the optimi
 
 ## Terms
 
-- **Code: MIT**, see [LICENSE](LICENSE). `vox/rmvpe.py` follows code under the Apache 2.0 licence, `vox/vocoder.py`
-  code under the MIT licence of its own authors. Both texts are in [licenses](licenses), with that of the font in
+- **Code: MIT**, see [LICENSE](LICENSE). `vox/rmvpe.py` follows code under the Apache 2.0 licence, `vox/vocoder.py` code
+  under the MIT licence of its own authors. Both texts are in [licenses](licenses), with that of the font in
   `film/fonts/`.
-- **Models and sound samples: [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).** Name this
-  repository, GTSinger, M4Singer, VocalSet and OpenVPI; no commercial use; pass on what you make from them under the
-  same terms. For a commercial version, train on other recordings and use another vocoder.
+- **Models and sound samples, and what was computed from the sets beside the code** (`cards.npz`, `colour.json`,
+  `tones.json`, `habits.json`, `inventory.json`, `singers.json`, `like_room.npz`, `like_medium.npz`): **[CC BY-NC-SA
+  4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).** Name this repository, GTSinger, M4Singer, VocalSet and
+  OpenVPI; no commercial use; pass on what you make from them under the same terms. For a commercial version, train on
+  other recordings and use another vocoder.
+- **`tempi/*.json`** are our own measurements and go with the code, under MIT. The two `winterreise-*.json` were read
+  from the beats of the Schubert Winterreise Dataset (CC BY 3.0): name it, too.
 - **Scores:** as in the table, for the files. The music and the words themselves are in the public domain, and the
   singing uses nothing else of them.
 

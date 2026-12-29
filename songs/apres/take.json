@@ -1,0 +1,15 @@
+{
+ "about": "Wishes for the first two lines of Fauré's Après un rêve: vox.render songs/apres/score.musicxml out.wav --lang fr --singer FR-Tenor-1 --transpose -12 --take songs/apres/take.json",
+ "phrases": [
+  {"from": 12, "to": 19, "level": 2, "each": {"attack": {"from": 5, "ms": 70}, "diction": 1}}
+ ],
+ "notes": [
+  {"n": 2, "slide": {"ms": 220, "at": -200}},
+  {"n": 4, "slide": {"ms": 200, "at": -190}},
+  {"n": 10, "vibrato": {"from": 0.7, "grow": 0.9, "width": [[0, 60], [1, 110]], "rate": 5.2}, "swell": [[0, -5], [1, 1]]},
+  {"n": 11, "slide": {"ms": 300, "at": -280, "shape": 0.5}},
+  {"n": 17, "vibrato": {"from": 0.7, "grow": 0.4, "width": 30, "rate": 4.8}, "swell": [[0, 0], [1, -6]]},
+  {"n": 27, "swell": [[0, -14], [0.45, 2], [1, -16]], "attack": 0, "release": 0,
+   "vibrato": {"from": 0.5, "grow": 0.8, "width": [[0, 25], [0.5, 75], [1, 25]], "rate": 5.2}}
+ ]
+}

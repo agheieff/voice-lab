@@ -36,6 +36,7 @@ from vox import (
     sing,
     slips,
     timing,
+    traits,
     vocoder,
     voice,
     words,
@@ -84,6 +85,16 @@ def test_french_as_it_is_sung() -> None:
 def test_spanish_keeps_its_ends() -> None:
     said = {w: "".join(words.transcribe(w, "es")) for w in ("corazón", "paz", "canción")}
     assert said == dict(corazón="koɾason", paz="pas", canción="kansjon")
+
+
+@spelling
+def test_english_is_sung_and_not_spoken() -> None:
+    """The dictionary has goo(d), no(t) and hwun first, by the alphabet."""
+    want = dict(good="ɡʊd", one="wʌn", been="bɪn", to="tʰu", the="ðə", fit="fɪtʰ", wait="weɪtʰ", what="hwʌtʰ")
+    want["don't"], want["not"] = "doʊntʰ", "nɑtʰ"
+    assert {w: "".join(words.transcribe(w, "en")) for w in want} == want
+    assert {w: "".join(words.transcribe(w, "en", 1)) for w in want} == want
+    assert ["".join(words.transcribe("every", "en", n)) for n in (2, 3)] == ["ɛvɹi", "ɛvɝi"]
 
 
 @spelling
@@ -388,13 +399,28 @@ def test_known_sounds_are_laid_over_a_recording() -> None:
 
 
 def test_words_may_say_when_they_are_sung() -> None:
-    text, at = example.hints("the sun,@0.7 glory@3.2,3.9 [l o a]@5,5.5 end")
-    assert text == "the sun, glory [l o a] end" and at == [[], [0.7], [3.2, 3.9], [5.0, 5.5], []]
+    text, at, begins = example.hints("0.5:the sun,@0.7 3:glory@3.2,3.9 [l o a]@5,5.5 6.1:[e] end")
+    assert text == "the sun, glory [l o a] [e] end" and at == [[], [0.7], [3.2, 3.9], [5.0, 5.5], [], []]
+    assert begins == [0.5, None, 3.0, None, 6.1, None]
     n = 200  # a recording in which nothing can be told from anything
     lp = np.full((2 * n, len(phones.SYMBOLS)), -3.0, np.float32)
     c = ear.place(lp, np.zeros((n * 8, 6)), [["n", "a"], ["n", "a"]], n, "it", [[0.5], [1.6]])
     begin = [t for p, t in zip(c["ph"], c["t0"]) if p == "a"]
     assert abs(begin[0] - 0.5) < 0.15 and abs(begin[1] - 1.6) < 0.15
+    c = ear.place(lp, np.zeros((n * 8, 6)), [["n", "a"], ["n", "a"]], n, "it", begins=[None, 1.6])
+    assert [round(t, 1) for p, t in zip(c["ph"], c["t0"]) if p == "n"][-1] in (1.5, 1.6, 1.7)
+
+
+def test_a_word_may_begin_after_a_rest_that_was_taken_for_it() -> None:
+    """na, a second of rest, na; and somebody says that the second word begins where the rest does, or in the middle."""
+    lp = np.full((2 * 260, len(phones.SYMBOLS)), -5.0, np.float32)
+    for p, i, j in (("n", 0, 20), ("a", 20, 160), (phones.SIL, 160, 330), ("n", 330, 350), ("a", 350, 520)):
+        lp[i:j, phones.ID[p]] = -0.1
+    for told in (160, 250):
+        c = ear.place(lp, np.full((260 * 8, 6), -40.0), [["n", "a"], ["n", "a"]], 260, "it",
+                      begins=[None, told / ear.RATE])
+        begin = [t * ear.RATE for t in c["t0"]]
+        assert c["ph"] == ["n", "a", phones.SIL, "n", "a"] and np.allclose(begin, [0, 20, 160, 330, 350], atol=4)
 
 
 def test_singing_without_words_is_left_alone() -> None:
@@ -603,8 +629,10 @@ def test_a_z_has_a_voice_but_not_beside_an_s() -> None:
 
 
 def test_rubato_can_be_turned_off_and_keeps_the_order() -> None:
-    s = Piece(SONGS / "cara").song("Rinaldo")
-    assert rubato.free(s, 0) is s
+    p = Piece(SONGS / "cara")
+    assert rubato.free(s := p.song("Rinaldo"), 0) is not s  # what is asked for by hand is done all the same
+    p.want["lean"] = []
+    assert rubato.free(s := p.song("Rinaldo"), 0) is s
     for amount in (0.4, 1.0):
         f = rubato.free(s, amount)
         t, u = (np.array([t for y in q.syllables for t, _ in y.notes]) for q in (s, f))
@@ -722,7 +750,7 @@ def test_what_did_not_come_off_is_sung_again(monkeypatch):
         cut = [0, *(np.flatnonzero(np.diff(ids)) + 1), len(ids)]
         return [(a, c, float(y[(a + c) // 2 * sing.HOP]), phones.SYMBOLS[ids[a]]) for a, c in zip(cut, cut[1:])]
 
-    def mistaken(net, y, voiced, ids):  # and a vowel is taken for another one where that band is over 60
+    def mistaken(net, y, voiced, ids, alike=None):  # and a vowel is taken for another one where that band is over 60
         return [(a, c, 0.5 if r > 60 else -0.5, "o") for a, c, r, p in heard(net, y, voiced, ids) if p in "ae"]
 
     monkeypatch.setattr(sing.diction, "heard", heard)
@@ -755,6 +783,9 @@ def test_what_did_not_come_off_is_sung_again(monkeypatch):
     assert asked == [[(317, 334), (527, 544)]] * 6 and (out[0, s_, 0] == 45).all()
     assert torch.equal(out[0, :317], weak[0, :317]) and torch.equal(out[0, 334:], weak[0, 334:])
     asked.clear()
+    s.again(b | dict(known=(torch.arange(n) < 535).float()[None]), [weak], weak, paint)
+    assert asked == [[(527, 544)]] * 6  # of a rendering that is only sung again in part, what stays is not tried
+    asked.clear()
     out = s.again(b, [good, closed, good], closed, paint)
     assert asked == [[(330, 530)]] * 6 and out[0, e_, 40].max() < 0.3 and torch.equal(out[0, :330], good[0, :330])
     asked.clear()
@@ -775,6 +806,73 @@ def test_what_did_not_come_off_is_sung_again(monkeypatch):
     torn[:, 100:103, 0] = 1  # the voice breaks off for a moment
     out = s.again(b, [good] * 3, torn, paint)
     assert asked == [[(94, 109)]] * 6 and (out[0, 94:109, 0] == 45).all() and torch.equal(out[0, 109:], good[0, 109:])
+
+
+def test_a_held_english_vowel_is_also_tried_as_a_classical_singer_holds_it(monkeypatch):
+    row = [("SP", 20), ("n", 10), ("oʊ", 200), ("SP", 20)]
+    ph = np.array([phones.ID[p] for p, k in row for _ in range(k)])
+    clip = dict(id="x", ph=[p for p, _ in row], t0=list(np.cumsum([0, 20, 10, 200]) / sing.FPS), word=[-1, 0, 0, -1])
+    clip |= {k: [0] * 4 for k in ("pitch", "notedur", "kind", "tech", "guess", "bad", "clear")}
+    lab = sing.label_frames(clip, len(ph))
+    b = {k: torch.from_numpy(lab[k].astype(np.float32 if k in ("since", "until") else np.int64))[None]
+         for k in ("ph", "ph_prev", "ph_next", "since", "until", "clear")}
+    b |= {k: b[k].clamp(max=sing.SIGHT) for k in ("since", "until")}
+    out = {k: v[0].numpy() for k, v in sing.hold(b, [(30, 230)]).items()}
+    turn = 230 - round(0.18 * sing.FPS)
+    clip |= dict(ph=["SP", "n", "o", "ʊ", "SP"], t0=list(np.array([0, 20, 30, turn, 230]) / sing.FPS))
+    clip["word"] = [-1, 0, 0, 0, -1]
+    clip |= {k: [0] * 5 for k in ("pitch", "notedur", "kind", "tech", "guess", "bad", "clear")}
+    want = sing.label_frames(clip, len(ph))  # inside the vowel all is as if it had been written so at first
+    for k in ("ph", "ph_prev", "ph_next", "since", "until"):
+        assert np.allclose(out[k][30:230], np.minimum(want[k], sing.SIGHT)[30:230]), k
+        assert (out[k][:30] == b[k][0, :30].numpy()).all() and (out[k][230:] == b[k][0, 230:].numpy()).all()
+
+    def hear(net, x, v):  # the ear is sure of what the sound says: the number of a vowel
+        q = torch.full((2 * len(v), len(phones.SYMBOLS)), -20.0)
+        q[torch.arange(2 * len(v)), x[:: sing.HOP // 2].long()] = 0
+        return q
+
+    monkeypatch.setattr(sing.diction.ear, "hear", hear)
+    monkeypatch.setattr(sing.diction, "heard", lambda *_: [])
+    s = sing.Singer.__new__(sing.Singer)
+    n = len(ph)
+    s.ear, s.voc = None, SimpleNamespace(
+        long=lambda x, f0: x[..., 0].repeat_interleave(sing.HOP, 1), source=lambda f0: torch.zeros(1, 1, 64 * n),
+        part=lambda x, f0, sine, a, c: x[:, a:c, 0].repeat_interleave(sing.HOP, 1))
+    b |= dict(note=torch.full((1, n), 79), f0=torch.full((1, n), 784.0), loud=torch.zeros(1, n))
+
+    def paint(part, k, push):  # this voice has no oʊ up there and sings an i, but it has an o
+        x = torch.zeros(1, n, 128)
+        x[..., 0] = torch.where(part["ph"] == phones.ID["o"], phones.ID["o"], phones.ID["i"]).float()
+        return x
+
+    was = paint(b, 0, None)
+    assert torch.equal(s.again(b, [was], was, paint), was)
+    out = s.again(b, [was], was, paint, english=True)[0, :, 0]
+    assert (out[30:turn] == phones.ID["o"]).all() and (out[:30] == phones.ID["i"]).all()
+
+
+@pytest.mark.parametrize("k, dilation, up", [(7, 1, 0), (11, 5, 0), (16, 1, 8), (4, 1, 2)])
+def test_the_vocoder_computes_the_same_by_products(k: int, dilation: int, up: int):
+    c, x = vocoder.Conv(6, 4, k, dilation, up), torch.randn(2, 6, 50)
+    with torch.no_grad():
+        c.weight_g += torch.rand_like(c.weight_g)
+        w = c.weight_v * (c.weight_g / c.weight_v.norm(dim=(1, 2), keepdim=True))
+        y = (vocoder.upconv1d(x, w, c.bias, up, (k - up) // 2) if up else
+             vocoder.conv1d(x, w, c.bias, dilation, (k - 1) * dilation // 2))
+        assert torch.allclose(c(x), y, atol=1e-6)
+
+
+def test_the_pitch_of_a_frame_is_that_of_its_middle():
+    t = (torch.arange(260 * 64).double() + 0.5) / 64 - 0.5  # in frames, from the middle of the first
+
+    def pitch(at):
+        return 440 * 2 ** (torch.sin(2 * torch.pi * 6 * at / FPS) / 12)
+    want = torch.sin(2 * torch.pi * pitch(t).cumsum(0) / (SR / 8))
+    got = vocoder.Vocoder.source(pitch(torch.arange(260.0))[None])[0, 0]
+    assert (want - got).abs().max() < 0.3  # half a frame early it was 0.9
+    f0 = torch.tensor([[0.0, 0.0, 300.0, 300.0, 0.0]])
+    assert vocoder.Vocoder.source(f0)[0, 0, :64].abs().max() == 0  # nothing before somebody sings
 
 
 def test_the_vocoder_hears_no_further_than_its_edge():
@@ -853,6 +951,57 @@ def test_a_long_note_leaves_more_time_to_breathe():
 
 
 @pytest.mark.skipif(not (MODELS / "time2.pt").exists(), reason="no trained timing model here")
+def test_the_last_note_of_a_syllable_keeps_its_vowel():
+    model, singers = timing.load("time2")
+    clock, third = score.Clock([(0, 141)]), 1 / 3
+    line = [dict(q=0, dur=1, midi=58, lyric="spiel", ph=list("ʃpil"))]
+    line += [dict(q=1 + k * third, dur=third, midi=m) for k, m in enumerate((57, 58, 60))]
+
+    def share(*more):
+        """Of the last note of "spiel", how much is gone when its [l] begins; never nothing."""
+        got = []
+        for seed in range(8):
+            song = score.build([dict(x) for x in (*line, *more)], "de", clock)
+            rec = sing.plan(song, model, singers, sing.Style(voice={"DE-Tenor-1": 1.0}, seed=seed), lead=0.9)
+            begin = rec["starts"][3][0]
+            end = rec["starts"][4][0] if more else begin + third * 60 / 141
+            got.append((rec["t0"][rec["ph"].index("l")] - begin) / (end - begin))
+        assert min(got) > 0
+        return np.mean(got)
+
+    after = dict(q=2, dur=1, midi=58)
+    assert share(after | dict(lyric="ich", ph=["ɪ", "ç"])) > 0.15  # it was "spi-l-l": no vowel on two notes of three
+    assert share(after | dict(lyric="schweif", ph=["ʃ", "v", "aɪ", "f"])) > 0.15  # what follows takes its share too
+    assert share() > 0.15  # the same at the end
+
+
+@pytest.mark.skipif(not (MODELS / "time2.pt").exists(), reason="no trained timing model here")
+def test_consonants_keep_their_time_on_a_quick_last_note():
+    model, singers = timing.load("time2")
+    clock = score.Clock([(0, 116)])
+
+    def taken(dur, *lead):
+        """Milliseconds between the vowels of "franto", and what is left of the first one on its last note."""
+        line = [dict(q=0.5 * k, dur=0.5, midi=m) for k, m in enumerate((*lead, 69))]
+        line[-1]["dur"] = dur
+        line[0] |= dict(lyric="fran", ph=["f", "r", "a", "n"])
+        line += [dict(q=0.5 * len(lead) + dur, dur=1, midi=67, lyric="to", ph=["t̪", "o"])]
+        got = []
+        for seed in range(8):
+            song = score.build([dict(x) for x in line], "it", clock)
+            rec = sing.plan(song, model, singers, sing.Style(voice={"IT-Soprano-1": 1.0}, seed=seed), lead=0.9)
+            t = dict(zip(rec["ph"][::-1], rec["t0"][::-1]))  # where each sound begins
+            got.append((t["o"] - t["n"], t["n"] - rec["starts"][len(lead)][0]))
+        return 1000 * np.mean(got, 0)
+
+    took, left = taken(0.25, 71, 74)  # 129 ms: singers give them 115 to 125
+    assert 90 < took < 125 and left > 15
+    for quick in (0.25, 0.45):  # a word on one quick note has to keep a vowel
+        assert taken(quick)[1] > 50
+    assert taken(1.0, 71, 74)[0] > 170  # where there is time they take it
+
+
+@pytest.mark.skipif(not (MODELS / "time2.pt").exists(), reason="no trained timing model here")
 def test_the_performer_is_told_only_what_recordings_say():
     model, singers = timing.load("time2")
     line = [dict(q=0, dur=1, midi=57, lyric="[l a]", join=True), dict(q=1, dur=4, midi=55, lyric="[n o]"),
@@ -872,7 +1021,8 @@ def test_the_performer_is_told_only_what_recordings_say():
 
     one = sing.Singer.__new__(sing.Singer)
     one.dev, one.voice, one.pmeta, one.habits = "cpu", None, dict(singers=["IT-Bass-1"]), perform.SINGERS
-    one.perf = SimpleNamespace(sing=curves, ctx=SimpleNamespace(singer=SimpleNamespace(weight=torch.zeros(2, 8))))
+    one.perf = SimpleNamespace(sing=curves, ctx=SimpleNamespace(singer=SimpleNamespace(weight=torch.zeros(2, 8))),
+                               shape=perform.Shape(1), traits=None, stress=None)
     one.performance(song, rec | dict(lead=0.9), sing.Style(voice={"IT-Bass-1": 1.0}))
     b = told[-1]
     long = b["n_since"] + b["n_until"] + 1 >= perform.STEADY
@@ -882,6 +1032,33 @@ def test_the_performer_is_told_only_what_recordings_say():
     breathy = [t | 4 * (w == 2) for t, w in zip(rec["tech"], rec["word"])]  # asked for on one word only
     one.performance(song, rec | dict(lead=0.9, tech=breathy), sing.Style(voice={"IT-Bass-1": 1.0}))
     assert told[-1]["know_tech"].item() == 1 and set(told[-1]["tech"].unique().tolist()) >= {0, 4}
+    line = [dict(q=0, dur=1, midi=57, lyric="fa", join=True), dict(q=1, dur=2, midi=55, lyric="rà"),
+            dict(q=3, dur=1, midi=55, lyric="la")]
+    song = score.build(line, "it", score.Clock([(0, 90)]))
+    rec = sing.plan(song, model, singers, sing.Style(voice={"IT-Bass-1": 1.0}), lead=0.9) | dict(lead=0.9)
+    one.performance(song, rec, sing.Style(voice={"IT-Bass-1": 1.0}, accents=3.0))
+    asked = [told[-1]["n_loud"][b["note"] == q].unique().tolist() for b in told[-1:] for q in (57, 55)]
+    assert told[-1]["know_level"].item() == 1 and asked == [[-1.5], [-1.5, 1.5]]
+    one.performance(song, rec, sing.Style(voice={"IT-Bass-1": 1.0}, climb=2.0, above=-50.0))
+    asked = [told[-1]["n_loud"][told[-1]["note"] == q].unique().tolist() for q in (57, 55)]
+    assert told[-1]["know_level"].item() == 1 and asked == [[4.0], [0.0]]  # two semitones over the middle one
+    # a manner in numbers goes to a performer that knows what they mean, and no name with it
+    by_hand = sing.Style(voice={"IT-Bass-1": 1.0}, manner={"like": "IT-Bass-1", "vibrato width": 0, "drift": 20})
+    with pytest.raises(ValueError):
+        one.performance(song, rec | dict(lead=0.9), by_hand)
+    one.perf.traits, names = True, list(traits.TRAITS)
+    one.perf.ctx.singer.weight = torch.tensor([[1.0] * 8, [0.0] * 8])
+    one.pmeta["traits"] = {"IT-Bass-1": [0.5] * len(names)}
+    one.performance(song, rec | dict(lead=0.9), by_hand)
+    x, known = (dict(zip(names, told[-1][k][0, 0].tolist())) for k in ("traits", "know_traits"))
+    assert (told[-1]["who"] == 0).all() and x["swell"] == 0.5 and x["arrive"] == pytest.approx(traits.WISH["arrive"])
+    assert x["drift"] == pytest.approx(traits.by_hand({"drift": 20}, {})[1][names.index("drift")])
+    assert x["vibrato width"] == pytest.approx(traits.width(0)) and not known["even"]
+    much = dict(zip(names, told[-1]["asked"][0, 0].tolist()))
+    assert much["swell"] and much["drift"] and not much["arrive"] and not much["beside"]  # the usual wishes count once
+    one.performance(song, rec | dict(lead=0.9), sing.Style(voice={"IT-Bass-1": 1.0}))
+    assert (told[-1]["who"] == 1).all() and not told[-1]["know_traits"][0, 0, names.index("swell")]
+    assert not told[-1]["asked"].any()
 
 
 def test_fit_sets_singers_apart_and_leaves_nobody_alone():

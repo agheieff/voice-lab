@@ -1,7 +1,8 @@
 """Instruments for the singers: parts of a score, played by MuseScore 4 with MuseSounds on the singers' clock.
 
 They are played in one go and dry; the hall comes later, with the voices. A silent part goes along and carries the
-clock: a rest for every half beat, each with a tempo of its own.
+clock: a rest for every half beat, each with a tempo of its own, and shorter ones where the time does not run evenly in
+it, as before a wait.
 
 $MUSESCORE is the command that starts MuseScore, "mscore" if it is not set. MuseScore needs a screen; where there
 is none, let the command begin with xvfb-run -a. The MuseSounds instruments must be installed.
@@ -21,6 +22,9 @@ import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
+
+import soundfile as sf
+import soxr
 
 from . import score
 
@@ -141,8 +145,12 @@ def _conductor(first: ET.Element, bars: list[float], clock: score.Clock) -> ET.E
         for time in old.findall("attributes/time")[:1]:
             ET.SubElement(m, "attributes").append(time)
         q, end = 0.0, b - a
+
+        def even(d: float) -> bool:
+            return abs(clock(a + q + d / 2) - (clock(a + q) + clock(a + q + d)) / 2) < 0.005
+
         while q < end - 1e-6:
-            d = next((d for d in TYPES if d < end - q + 1e-6), None)
+            d = next((d for d in TYPES if d < end - q + 1e-6 and (d == min(TYPES) or even(d))), None)
             if d is None:
                 raise ValueError(f"bar {old.get('number')} has {end:g} quarters, which cannot be counted")
             m.append(_direction("words", ".", 60 * d / (clock(a + q + d) - clock(a + q))))
@@ -233,13 +241,20 @@ def _settings(source: Path, out: Path, rows: list[dict]) -> None:
 
 
 def band(source: Path, out: Path, rows: list[dict], clock: score.Clock, by: int = 0,
-         loud: dict[str, list[tuple[float, str]]] | None = None) -> None:
+         loud: dict[str, list[tuple[float, str]]] | None = None, cents: float = 0.0) -> None:
     """rows: part, its name in the score; as, a key of SOUND; gain in dB; pan; pedal=True, for a piano whose score does
-    not say where. by: semitones. loud: by part, (quarter, mark) in the place of the dynamics of the score."""
+    not say where. by: semitones; cents: what is left, for which they play slower and the sound is then run faster.
+    loud: by part, (quarter, mark) in the place of the dynamics of the score."""
     rows = [*rows, {"as": "piano", "gain": -60}]  # the last one is silent
+    faster = 2 ** (cents / 1200)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
-        xml, raw, ready = (Path(tmp) / f"band.{k}" for k in ("musicxml", "raw.mscz", "mscz"))
-        _prepare(source, rows, clock, by, loud or {}).write(xml, encoding="UTF-8", xml_declaration=True)
+        xml, raw, ready, sound = (Path(tmp) / f"band.{k}" for k in ("musicxml", "raw.mscz", "mscz", "wav"))
+        _prepare(source, rows, lambda q: faster * clock(q), by, loud or {}).write(
+            xml, encoding="UTF-8", xml_declaration=True)
         export(xml, raw)
         _settings(raw, ready, rows)
-        export(ready, out)
+        export(ready, sound)
+        if cents:
+            x, rate = sf.read(sound, always_2d=True)
+            sf.write(sound, soxr.resample(x, faster * rate, rate, quality="VHQ"), rate, sf.info(sound).subtype)
+        sound.replace(out)

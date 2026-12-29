@@ -14,15 +14,20 @@ Group = tuple[float, float, float]  # first quarter, last quarter, how much it t
 SECONDS = 7.0
 
 
+def _two(sign: str) -> tuple[int, int]:
+    top, under = sign.split("/")
+    return sum(map(int, top.split("+"))), int(under)  # 3+2/8
+
+
 def beat(sign: str) -> float:
     """Quarters in one beat of a time signature: a dotted quarter in 6/8, a half in 2/2."""
-    top, under = (int(v) for v in sign.split("/"))
+    top, under = _two(sign)
     return 4 / under * (3 if under >= 8 and top % 3 == 0 else 1)
 
 
 def full(sign: str) -> float:
     """Quarters in a full bar."""
-    top, under = (int(v) for v in sign.split("/"))
+    top, under = _two(sign)
     return 4 * top / under
 
 

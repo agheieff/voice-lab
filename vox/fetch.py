@@ -22,7 +22,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import sys
 import threading
 import time
 import urllib.error
@@ -33,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from .paths import DATA, RAW
+from .paths import DATA, RAW, given
 
 
 @dataclass
@@ -209,7 +208,7 @@ def many(base: str, names: list[str], to: Path, title: str, threads: int = 32) -
 
 
 def main() -> None:
-    group, *rest = sys.argv[1:] or [""]
+    group, *rest = given(__doc__) or [""]
     if group == "gtsinger" and set(rest) <= set(LABELS):
         return gtsinger(rest)
     if group == "m4singer" and not rest:

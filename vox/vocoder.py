@@ -23,7 +23,7 @@ BASE = RAW / "vocoder/pc_nsf_hifigan_44.1k_hop512_128bin_2025.02/model.ckpt"
 
 
 class Conv(nn.Module):
-    """Weight-normalised convolution, computed as a matrix product."""
+    """Weight-normalised convolution, computed as a matrix product on a graphics card."""
 
     def __init__(self, i: int, o: int, k: int, dilation: int = 1, up: int = 0) -> None:
         super().__init__()
@@ -38,9 +38,11 @@ class Conv(nn.Module):
         w = self.fused
         if w is None:
             w = self.weight_v * (self.weight_g / self.weight_v.norm(dim=(1, 2), keepdim=True))
-        if self.up:
-            return upconv1d(x, w, self.bias, self.up, (self.k - self.up) // 2)
-        return conv1d(x, w, self.bias, self.dilation, (self.k - 1) * self.dilation // 2)
+        pad = (self.k - self.up) // 2 if self.up else (self.k - 1) * self.dilation // 2
+        if x.device.type == "cpu":  # the same, four times as fast there
+            return (F.conv_transpose1d(x, w, self.bias, self.up, pad) if self.up else
+                    F.conv1d(x, w, self.bias, 1, pad, self.dilation))
+        return upconv1d(x, w, self.bias, self.up, pad) if self.up else conv1d(x, w, self.bias, self.dilation, pad)
 
 
 class _Res(nn.Module):
@@ -70,18 +72,24 @@ class Vocoder(nn.Module):
         self.conv_post = Conv(ch, 1, 7)
 
     @staticmethod
-    def source(f0: Tensor) -> Tensor:
-        """A sine at the pitch, sampled at SR / 8."""
+    def source(f0: Tensor, ahead: Tensor | None = None) -> Tensor:
+        """A sine at the pitch, sampled at SR / 8. ahead: by how much of a period it is early, frame by frame.
+
+        The pitch of a frame is that of its middle. Taken as that of its beginning every vibrato came 7 ms early: 19
+        recordings lay 8.0 cents from themselves after the vocoder, and 3.9 since."""
         with torch.autocast(f0.device.type, enabled=False):
-            f0 = f0.float()
+            left, right = F.pad(f0.float(), (1, 0), mode="replicate")[:, :-1], f0.float()
+            f0 = torch.where(left * right > 0, 0.5 * (left + right), torch.maximum(left, right))
             n = torch.arange(1, 65, device=f0.device)
             s = f0[..., None] / (SR / 8)
             ds = F.pad(s[:, 1:] - s[:, :-1], (0, 0, 0, 1))
             rad = s * n + 0.5 * ds * n * (n - 1) / 64
             step = torch.fmod(rad[..., -1:].double() + 0.5, 1.0) - 0.5
             acc = step.cumsum(1).fmod(1.0).float()
-            rad = rad + F.pad(acc[:, :-1], (0, 0, 1, 0))
-            return torch.sin(2 * torch.pi * rad.reshape(f0.shape[0], 1, -1))
+            rad = (rad + F.pad(acc[:, :-1], (0, 0, 1, 0))).reshape(f0.shape[0], 1, -1)
+            if ahead is not None:
+                rad = rad + F.interpolate(ahead[:, None].float(), scale_factor=64, mode="linear")
+            return torch.sin(2 * torch.pi * rad)
 
     def forward(self, mel: Tensor, f0: Tensor, source: Tensor | None = None) -> Tensor:
         """mel (B, T, 128), f0 Hz (B, T) with 0 for unvoiced -> (B, T * 512)."""
@@ -95,9 +103,9 @@ class Vocoder(nn.Module):
         return torch.tanh(self.conv_post(F.leaky_relu(x)))[:, 0]
 
     @torch.inference_mode()
-    def long(self, mel: Tensor, f0: Tensor, size: int = 1024) -> Tensor:
+    def long(self, mel: Tensor, f0: Tensor, size: int = 1024, ahead: Tensor | None = None) -> Tensor:
         """The same for songs of any length, piece by piece."""
-        source, n = self.source(f0), mel.shape[1]
+        source, n = self.source(f0, ahead), mel.shape[1]
         return torch.cat([self.part(mel, f0, source, a, min(n, a + size)) for a in range(0, n, size)], 1)
 
     @torch.inference_mode()

@@ -25,9 +25,9 @@ import torch
 from torch import Tensor, nn
 from torch.nn import functional as fn
 
-from . import phones, voice
+from . import hue, phones, voice
 from .audio import MELS, mel
-from .check import REST, VOWEL, frames
+from .check import REST, VOWEL, carded, finished, frames
 from .data import Timeline
 from .paths import MODELS
 
@@ -119,6 +119,7 @@ def main() -> None:
     a.add_argument("--diction", nargs="+", type=float, default=[0.7])
     a.add_argument("--sets", nargs="+", default=["it", "de", "fr"])
     a.add_argument("--gap", action="store_true")
+    a.add_argument("--colour", action="store_true", help="with the singer's own card laid over what the voice paints")
     a.add_argument("--n", type=int, default=440, help="pairs; a third of them for the examination")
     a.add_argument("--device", default="cpu")
     o = a.parse_args()
@@ -140,9 +141,10 @@ def main() -> None:
         a, b = word(sounds)
         row[a:b] = 1
     nobody = net.ctx.singer.weight[-1][None, None].expand(1, SIZE, -1)
+    cards = hue.Palette.of_voice(meta) if net.shape.hues or o.colour else None
     print(f"{o.voice} at step {meta['step']}: learns from {len(at) - asked} pairs, is asked about {asked}", flush=True)
     for push, heat, steps, plain in itertools.product(o.push, o.heat, o.steps, o.diction):
-        t, made = time.time(), []
+        t, made, fed = time.time(), [], []
         for k, (i, c) in enumerate(zip(at, clips)):
             f = frames(tl, i, SIZE, dev)
             f |= dict(clear=torch.where(quiet[f["ph"]], 0, 1 + round(254 * plain)),
@@ -150,7 +152,12 @@ def main() -> None:
             if o.gap:
                 f |= dict(who=nobody, bel=torch.full_like(f["bel"], 2), know_tech=torch.zeros(1, device=dev),
                           known=1 - look[k:k + 1], heard=real[k:k + 1])
+            elif net.shape.hues:
+                f |= carded(cards, c["singer"], f)
             made.append(net.paint(f, steps=steps, push=push, heat=heat, seed=k, size=SIZE))
+            fed.append(f)
+        if cards and not o.gap:
+            made = finished(cards, [c["singer"] for c in clips], made, fed, told=net.shape.hues > 0)
         marks = [judge(real, torch.cat(made).float(), ph, asked, seed, look) for seed in range(3)]
         r, m = (torch.stack(x).mean(0) * look[:asked].cpu() for x in zip(*marks))
         one, two = (x.sum(1) / look[:asked].cpu().sum(1) for x in (r, m))

@@ -128,21 +128,31 @@ def italian(word: str) -> list[str]:
     return out
 
 
+def _slurred(word: str, sounds: list[str]) -> bool:
+    """Whether an English variant belongs to speech: its order is that of the alphabet, and it begins with [ɡ ɪ] for
+    good, [t ə] for to and [h w ʌ n] for one. What is sung has a full vowel, except in a and the."""
+    return (sounds[:2] == ["HH", "W"] and not word.startswith("wh")
+            or word not in ("a", "an", "the") and not any(s.endswith("1") for s in sounds))
+
+
 @lru_cache(None)
 def _lexicon(lang: str) -> dict[str, list[list[str]]]:
     d: dict[str, list[list[str]]] = {}
+    slurred: dict[str, list[list[str]]] = {}
     for line in need(RAW / f"lexicon/{DICTS[lang]}.dict").read_text("utf-8").splitlines():
         cols = line.split("\t")
         word, sounds = cols[0], cols[-1].split()
+        speech = lang == "en" and _slurred(word.lower(), sounds)
         if lang == "es":  # vowels before n are marked as nasal there, not in the singers' labels
             sounds = ["m" if x == "ɱ" else unicodedata.normalize("NFD", x).replace("\u0303", "") for x in sounds]
         if lang == "de":
             sounds = [y for x in sounds for y in (["ə", "l"] if x == "l̩" else [x])]
         try:
-            d.setdefault(word.lower(), []).append([phones.from_gtsinger(f"{s}_{lang}") for s in sounds])
+            found = [phones.from_gtsinger(f"{s}_{lang}") for s in sounds]
         except KeyError:
-            pass  # a sound no singer here has sung
-    return d
+            continue  # a sound no singer here has sung
+        (slurred if speech else d).setdefault(word.lower(), []).append(found)
+    return slurred | d
 
 
 def lookup(word: str, lang: str, n: int | None = None) -> list[str]:
@@ -172,6 +182,8 @@ def lookup(word: str, lang: str, n: int | None = None) -> list[str]:
     if lang == "es":  # the dictionary also swallows the ends of words, as much of Spain does: paz, pah, pa
         found = sorted([f for f in found if "h" not in f] or found, key=len, reverse=True)
         found = [["s" if x == "θ" else x for x in f] for f in found]  # c and z as in American Spanish
+    if n is None and lang == "en":
+        n = count(found[0])  # and then the fullest: not and don't end in t
     if n is None:
         return list(found[0])
     best = min(found, key=lambda p: (abs(count(p) - n), len(p) != max(map(len, found))))

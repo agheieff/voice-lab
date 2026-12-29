@@ -1,5 +1,5 @@
 {
-  "about": "Dietrich Fischer-Dieskau and his pianist, 1955, Schubert's Winterreise; beats after the Schubert Winterreise Dataset, CC BY 3.0",
+  "about": "the tempo of a recording of Schubert's Winterreise, 1955; beats from the Schubert Winterreise Dataset, CC BY 3.0",
   "habits": {
     "whole": {"crest": 0.5, "start": -1.2, "end": 16.0},
     "section": {"crest": 0.2, "start": -0.3, "end": 3.0},

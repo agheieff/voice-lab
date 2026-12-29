@@ -14,7 +14,6 @@ And at the joints:
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -22,6 +21,7 @@ import torch
 
 from .audio import FPS, HOP, SR, load, mel
 from .look import track
+from .paths import given
 from .rmvpe import fill
 
 NAMES = ("wander", "rate", "extent", "swell", "shimmer", "noise1k", "noise2k", "noise4k", "turn")
@@ -32,7 +32,8 @@ def _smooth(x: np.ndarray, k: int) -> np.ndarray:
     return np.convolve(np.pad(x, k // 2, mode="edge"), w / w.sum(), "valid")[: len(x)]
 
 
-def _noise(x: np.ndarray, f0: np.ndarray, voiced: np.ndarray) -> list[np.ndarray]:
+def _noise(x: np.ndarray, f0: np.ndarray, voiced: np.ndarray,
+           bands: tuple[tuple[int, int], ...] = ((1000, 2000), (2000, 4000), (4000, 8000))) -> list[np.ndarray]:
     """Level of the comb-filtered remainder against the whole, per band and frame; the comb of pack.aperiodic."""
     n = len(f0) * HOP
     y = torch.from_numpy(x[:n].astype(np.float32))
@@ -53,7 +54,7 @@ def _noise(x: np.ndarray, f0: np.ndarray, voiced: np.ndarray) -> list[np.ndarray
     s, q = ((torch.stft(z, 2048, HOP, window=w, return_complex=True).abs() ** 2)[:, : len(f0)] for z in (y, r))
     fr = torch.arange(1025) * SR / 2048
     out = []
-    for lo, hi in ((1000, 2000), (2000, 4000), (4000, 8000)):
+    for lo, hi in bands:
         k = (fr >= lo) & (fr < hi)
         out.append((10 * torch.log10(q[k].sum(0) + 1e-10) + 4.26 - 10 * torch.log10(s[k].sum(0) + 1e-10)).numpy())
     return out
@@ -122,5 +123,6 @@ def table(rows: dict[str, dict[str, float]]) -> str:
 
 
 if __name__ == "__main__":
+    files = given(__doc__, 1)
     torch.set_num_threads(8)
-    print(table({Path(p).name: measure(load(p)) for p in sys.argv[1:]}))
+    print(table({Path(p).name: measure(load(p)) for p in files}))

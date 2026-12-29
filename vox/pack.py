@@ -26,7 +26,7 @@ import torch
 
 from . import phones, polite
 from .audio import FPS, HOP, SR, frames, load, loudness
-from .paths import RAW, SETS
+from .paths import RAW, SETS, given
 from .rmvpe import RATE, Tracker, fill
 
 TARGET = -15.0  # level of a song's loud passages, dB
@@ -238,17 +238,35 @@ def m4singer() -> list[dict]:
 _INITIALS = set("b p m f d t n l g k h j q x zh ch sh r z c s".split())
 
 
+def full(x: np.ndarray) -> tuple[np.ndarray, float]:
+    """Sound as int16 at full scale, and the scale."""
+    peak = max(1e-4, float(np.abs(x).max()) * 1.05)
+    return (x / peak * 32767).round().astype("<i2"), peak
+
+
+def gains(clips: list[dict]) -> dict[tuple[str, str], float]:
+    """What brings every song to one level, in dB."""
+    levels = defaultdict(list)
+    for c in clips:
+        levels[c["singer"], c["song"]].append(c["p95"])
+    return {k: TARGET - float(np.percentile(v, 80)) for k, v in levels.items()}
+
+
+def level(x: np.ndarray, peak: float, gain: float) -> tuple[np.ndarray, float]:
+    """What full() gives, that much louder as far as there is room, and the factor."""
+    g = min(10 ** (gain / 20), 1.03 / peak)
+    return (x * (peak * g / 32767)).astype(np.float32), g
+
+
 def _decode(path: str) -> tuple[np.ndarray, np.ndarray, float, float]:
     """44.1 and 16 kHz sound as int16 at full scale, the scale, and the level of loud passages."""
     torch.set_num_threads(1)
     x = load(path)
     x = x[: frames(len(x)) * HOP]
     lv = loudness(torch.from_numpy(x)[None])[0].numpy()
-    peak = max(1e-4, float(np.abs(x).max()) * 1.05)
     y = soxr.resample(x, SR, RATE, quality="HQ")
-    return ((x / peak * 32767).round().astype("<i2"),
-            (y / peak * 32767).clip(-32767, 32767).round().astype("<i2"),
-            peak, float(np.percentile(lv, 95)))
+    x, peak = full(x)
+    return x, (y / peak * 32767).clip(-32767, 32767).round().astype("<i2"), peak, float(np.percentile(lv, 95))
 
 
 def aperiodic(x: torch.Tensor, f0: torch.Tensor) -> torch.Tensor:
@@ -284,6 +302,13 @@ def held(c: dict) -> np.ndarray:
     is one sound, however often it is written."""
     ph, word = c["ph"], c["word"]
     return np.array([i == 0 or ph[i] != ph[i - 1] or word[i] != word[i - 1] for i in range(len(ph))])
+
+
+def rows(c: dict, n: int) -> np.ndarray:
+    """Which row of the labels every frame lies in."""
+    t = np.clip(np.array(c["t0"], float) * FPS, 0, n)
+    t[0] = 0
+    return np.searchsorted(t, np.arange(n) + 0.5, "right") - 1
 
 
 def label_frames(c: dict, n: int) -> dict[str, np.ndarray]:
@@ -342,11 +367,9 @@ def pack(clips: list[dict], out: Path, workers: int = 10) -> None:
     with ProcessPoolExecutor(workers) as ex, open(out / "wave.i16", "wb") as w:
         for group in _songs(clips):
             sound = list(ex.map(_decode, [c["wav"] for c in group], chunksize=8))
-            levels = defaultdict(list)
             for c, (_, _, _, p95) in zip(group, sound):
-                levels[c["singer"], c["song"]].append(p95)
                 c["p95"] = p95
-            gain = {k: TARGET - float(np.percentile(v, 80)) for k, v in levels.items()}
+            gain = gains(group)
             if tr is None:
                 polite.claim()
                 tr = Tracker()
@@ -355,14 +378,13 @@ def pack(clips: list[dict], out: Path, workers: int = 10) -> None:
                 pitch = tr.many([d[1] / 32767 * d[2] for _, d in batch],
                                 [len(d[0]) // HOP for _, d in batch])
                 for (c, (x, _, peak, _)), f0 in zip(batch, pitch):
-                    g = min(10 ** (gain[c["singer"], c["song"]] / 20), 1.03 / peak)
                     n = len(f0)
                     try:
                         lab = label_frames(c, n)
                     except ValueError as e:
                         print("skip", e)
                         continue
-                    x = (x * (peak * g / 32767)).astype(np.float32)
+                    x, g = level(x, peak, gain[c["singer"], c["song"]])
                     f = fill(f0)
                     xt = torch.from_numpy(x).cuda()
                     lv = loudness(xt[None])[0]
@@ -382,6 +404,7 @@ def pack(clips: list[dict], out: Path, workers: int = 10) -> None:
 
 
 if __name__ == "__main__":
+    given(__doc__, 2)
     if sys.argv[1] == "relabel":
         for name in sys.argv[2:]:
             relabel(name)

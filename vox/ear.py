@@ -38,7 +38,7 @@ from .audio import FPS, HOP, SR, slaney
 from .nets import Block
 from .pack import write_labels
 from .paths import MODELS, SETS, need
-from .spoil import age
+from .wear import draw, wear
 
 STEP = 256
 RATE = SR / STEP
@@ -379,7 +379,7 @@ def exam(net: Ear, sets: list[Set], labels: list[np.ndarray], same: Tensor, size
         v = torch.from_numpy(np.stack([s.voiced[a:a + size] for s, _, a in part])).cuda().repeat_interleave(2, 1)
         y = torch.from_numpy(np.stack([y[2 * a:2 * (a + size)] for _, y, a in part]).astype(np.int64)).cuda()
         ok = y != 255
-        for k, x in enumerate((w, age(w, dice))):
+        for k, x in enumerate((w, wear(w, dice, draw(dice, len(w), later="apart")))):
             with torch.autocast("cuda", torch.bfloat16):
                 z = net(look(x), v).argmax(-1)
             hit[k] += (same[torch.where(ok, y, 0), z] & ok).sum().item()
@@ -428,7 +428,7 @@ def learn(names: list[str], steps: int, more: bool, lr: float) -> None:
         v = torch.from_numpy(np.stack([sets[k].voiced[a:a + size] for k, a in at])).cuda().repeat_interleave(2, 1)
         y = torch.from_numpy(np.stack([labels[k][2 * a:2 * (a + size)] for k, a in at]).astype(np.int64)).cuda()
         it = torch.tensor([sets[k].name in ("it", "vs") for k, _ in at], device="cuda")
-        w[::3] = age(w[::3], dice)
+        w[::3] = wear(w[::3], dice, draw(dice, len(w[::3]), later="apart"))
         m = look(w)
         m[1::3] = spoil(m[1::3])
         v = v * (torch.rand(len(v), 1, device="cuda") > 0.1)
@@ -874,26 +874,36 @@ def lay(names: list[str], pull: float, look_only: bool = False) -> None:
                   + f" ms; not confirmed {bad.mean():.1%}; {time.time() - t:.0f} s", flush=True)
 
 
-def place(lp: np.ndarray, e: np.ndarray, said: list[list[str]], n: int, lang: str, at: list[list[float]] = ()) -> dict:
+def place(lp: np.ndarray, e: np.ndarray, said: list[list[str]], n: int, lang: str, at: list[list[float]] = (),
+          begins: list[float | None] = ()) -> dict:
     """Lay known words over a recording of n frames. Between any two of them there may be a rest.
 
-    at: for every word the seconds at which its vowels begin, to a tenth of a second, or [] where that is not known."""
+    at: for every word the seconds at which its vowels begin, to a tenth of a second, or [] where that is not known.
+    begins: the same for the word itself, or None. It may also begin later, after a rest: recognisers take that to the
+    word."""
+    told = any(at) or any(t is not None for t in begins)
     rows = [(phones.SIL, -1)]
-    when: list[float | None] = [None]  # where a vowel is known to begin
+    when: list[float | None] = [None]  # where a sound is known to begin
+    loose: list[int] = []  # rests that may go on after the sound behind them could have begun
     for w, ph in enumerate(said):
         q = phones.states(ph)
         known = iter(at[w] if at else ())
         rows += [(p, w) for p in q] + [(phones.SIL, -1)]
-        when += [next(known, None) if p in phones.SYLLABIC else None for p in q] + [None]
+        some = [next(known, None) if p in phones.SYLLABIC else None for p in q]
+        if begins and begins[w] is not None and some[0] is None:
+            some[0], loose = begins[w], [*loose, len(when) - 1]
+        when += [*some, None]
     m = len(rows)
     c = dict(id="recording", ph=[r[0] for r in rows], word=[r[1] for r in rows], t0=[0.0] * m, n=n, lang=lang,
              guess=[0] * m, bad=[0] * m, pitch=[0] * m, kind=[2] * m, notedur=[0] * m, tech=[0] * m, long=[0] * m)
-    if at:  # nothing lies before the vowel that was, or after the one that comes
+    if told:  # nothing lies before the sound that was, or after the one that comes
         lo = np.maximum.accumulate([0.0 if t is None else t for t in when])
         hi = np.minimum.accumulate([n / FPS if t is None else t for t in when[::-1]])[::-1]
-        c["within"] = np.stack([lo, np.append(hi[1:], n / FPS)], 1)
+        hi = np.append(hi[1:], n / FPS)
+        hi[loose] = hi[np.array(loose, int) + 1]
+        c["within"] = np.stack([lo, hi], 1)
     still = np.zeros(n)
-    c = _lay([(lp, e, still, np.full(n, 440.0), c, 25.0 if at else 0.0)])[0]
+    c = _lay([(lp, e, still, np.full(n, 440.0), c, 25.0 if told else 0.0)])[0]
     c.pop("within", None)
     return c | dict(bad=[int(b > 0 or z < FAR) for b, z in zip(c["bad"], c["fit"])])
 

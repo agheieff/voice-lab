@@ -13,18 +13,18 @@ lines by hand ("by hand")         ──┘
 By hand beats the recording, the recording beats the habit. All of it is one JSON file:
 
 ```sh
-python -m vox.render song.musicxml out.wav --lang it --timing vox/tempi/norris-1926.json
+python -m vox.render song.musicxml out.wav --lang it --timing vox/tempi/operetta-1926.json
 python -m vox.render song.musicxml out.wav --lang it --timing my.json:0.5          # half as much of it
 ```
 
-For a whole piece it stands in `piece.json`, as `"timing": "norris-1926.json"`, and voices and instruments follow the
+For a whole piece it stands in `piece.json`, as `"timing": "operetta-1926.json"`, and voices and instruments follow the
 same clock (`vox/stage.py`).
 
 ```python
 from vox import score, sing, tempo
 
-notes, info = score.musicxml("song.musicxml")
-manner = tempo.asked("vox/tempi/norris-1926.json")                 # or a dictionary with the same names
+notes, info = score.musicxml("song.musicxml", "Soprano")             # the name of a part
+manner = tempo.asked("vox/tempi/operetta-1926.json")                 # or a dictionary with the same names
 when, notes = tempo.played(tempo.scored(notes, info, [(0, 72)]), notes, manner, seed=3)
 song = score.build(notes, "it", when)                              # when(quarter) gives the second, for every instrument
 style = sing.Style(voice={"IT-Bass-1": 1}, **({"rubato": 0.6} | tempo.soloist(manner)))
@@ -55,19 +55,21 @@ Every part may be missing. A name that does not exist is an error. `songs/cara/b
 }
 ```
 
-`amount` is one number for everything, or one for each habit: 0 is without it, 1 as written, 2 twice as much. A place
-is a bar, `"12"`, or bar and beat, `"12:3"`, beats counted as the time signature says. Lines by hand are carried out
-one after the other: from bar 20 to the end of bar 24 at 0.8 of the tempo; quarters a minute instead of the score's; a
-ritard to the end, down to 0.6; the third beat of bar 12 held 1.4 times as long; silence before bar 9; bar 16 at
-second 41.5; the soloist's note at 15:2 early by 60 milliseconds, the others stay. `phrases` replaces what was guessed
-from slurs, rests and long notes; so do `sections` and `halves`. `clock` is what a recording had, bar by bar or beat
-by beat.
+`amount` is one number for everything, or one for each habit: 0 is without it, 1 as written, 2 twice as much. A place is
+a bar, `"12"`, or bar and beat, `"12:3"`, beats counted as the time signature says. Lines by hand are carried out one
+after the other: from bar 20 to the end of bar 24 at 0.8 of the tempo; quarters a minute instead of the score's; a
+ritard to the end, down to 0.6; the third beat of bar 12 held 1.4 times as long; silence before bar 9; bar 16 at second
+41.5; the soloist's note at 15:2 early by 60 milliseconds, while the players stay. In `vox.stage` that is every singer
+who has a note there; one part alone comes early with `"notes": {"Tenor": [["15:2", {"late": -60}]]}` in `piece.json`.
+`phrases` replaces what was guessed from slurs, rests and long notes; so do `sections` and `halves`. `clock` is what a
+recording had, bar by bar or beat by beat.
 
 ## The habits
 
-% is a hundredth of the tempo. The last four columns are conductors of *The Mikado*, read from 21 to 26 numbers each.
+% is a hundredth of the tempo. The last four columns are four recordings of *The Mikado*, read from 21 to 26 numbers
+each: `operetta-1926.json`, `operetta-1939.json`, `operetta-1957a.json` and `operetta-1957b.json`.
 
-| Habit | What it says | Norris 1926 | Toye 1939 | Godfrey 1957 | Sargent 1957 |
+| Habit | What it says | 1926 | 1939 | 1957a | 1957b |
 | --- | --- | --- | --- | --- | --- |
 | `whole`: start, end, crest | the piece begins and ends so much under its fastest place, and where that lies | 1.7, 3.9, 0.8 | -2.9, 3, 0.3 | -4.4, 8.6, 0.8 | -2.7, -0.1, 0.8 |
 | `section`: the same | several phrases together | 0.7, 0.3, 0.8 | 0.3, 0.5, 0.3 | 0.2, 0.4, 0.8 | 0.2, 0.9, 0.8 |
@@ -94,13 +96,13 @@ by beat.
 | `pace`: faster | the whole tempo, % faster than the others | 5.4 | 5.3 | -0.3 | -6.8 |
 | `pace`: contrast | above 1: fast pieces faster, slow ones slower | 0.97 | 0.96 | 0.96 | 1.03 |
 
-`whole`, `section`, `phrase` and `half` (half a phrase) are arches: the group sets out `start` % slower than its
-fastest place, which lies at `crest` (0 its beginning, 1 its end), and ends `end` % slower. Negative is faster. What
-is chance in `wander` depends on `seed` alone: the same seed gives the same performance.
+`whole`, `section`, `phrase` and `half` (half a phrase) are arches: the group sets out `start` % slower than its fastest
+place, which lies at `crest` (0 its beginning, 1 its end), and ends `end` % slower. Negative is faster. What is chance
+in `wander` depends on `seed` alone: the same seed gives the same performance.
 
 `voice` in the same file is how the soloist lies against the beat, in milliseconds; the names are explained in
-`rubato.VOICE`. Only `norris-1926.json` has it, from Elsie Griffin's two solos. `usual.json` is the average of the four;
-`huesch-1933.json` and `fischer-dieskau-1955.json` are two singers of Schubert's *Winterreise* with their pianists.
+`rubato.VOICE`. Only `operetta-1926.json` has it, from two solos of a soprano. `usual.json` is the average of the four;
+`winterreise-1933.json` and `winterreise-1955.json` are two recordings of Schubert's *Winterreise*.
 
 `pace` compares a performer's whole tempo with that of others in the same pieces. It is off unless `amount` asks for it,
 `{"pace": 1}`, because the score or `--tempo` says how fast a piece goes.
@@ -124,12 +126,13 @@ from the piece; with less than about ten, give `toward=` the habits of others, a
 
 All of this is measured; nobody has judged it by ear. The recordings: 26 numbers of *The Mikado* under three conductors,
 21 under a fourth; the 24 songs of *Winterreise* by nine singers; and, for comparison only, about 44 mazurkas by Chopin
-from each of 17 pianists, whose habits are not included here.
+from each of 17 pianists, by the beats of [MazurkaBL](https://github.com/katkost/MazurkaBL); their habits are not
+included here.
 
 **How much of the tempo do the habits explain?** From beat to beat little, from bar to bar more. The rest is particular
 to the place or chance, and `wander` stands in for it.
 
-| | Norris | Toye | Godfrey | Sargent | Hüsch | Fischer-Dieskau |
+| | operetta 1926 | 1939 | 1957a | 1957b | *Winterreise* 1933 | 1955 |
 | --- | --- | --- | --- | --- | --- | --- |
 | beats | 14 % | 10 % | 7 % | 6 % | 12 % | 20 % |
 | bars | 30 % | 12 % | 26 % | 21 % | 17 % | 26 % |
@@ -168,14 +171,14 @@ error added to the made ones, as the read ones have; from the lowest to the high
 | likeness of two beats in a row | .22–.38 | .12–.29 |
 | change from beat to beat that one in twenty exceeds | 21–26 % | 23–25 % |
 
-**A song nobody was read from.** Norris's habits from 24 other numbers, tried on bars 9 to 18 of *The sun, whose rays*:
-the curve they make is like the one on the record at .75, and like those of the three others at .69 to .72; the plain
-dial's is not (−.08 to .07). Among themselves the four are alike at .73 to .91.
+**A song nobody was read from.** The habits of 1926 from 24 other numbers, tried on bars 9 to 18 of *The sun, whose
+rays*: the curve they make is like the one on the record at .75, and like those of the three others at .69 to .72; the
+plain dial's is not (−.08 to .07). Among themselves the four are alike at .73 to .91.
 
 **Soloists.** Four singers of 1926, from the seconds of their vowels against the orchestra's clock: they are early, by
 37 to 65 milliseconds in the middle. Their own habits explain 24 to 51 % of it, but in songs left out only 16 and 44 %
 for two of them and less than nothing for the others. There are 58 to 216 notes of each. Take `voice` in
-`norris-1926.json` for a description of two songs, not for a singer's nature.
+`operetta-1926.json` for a description of two songs, not for a singer's nature.
 
 **The clock read from a recording** (`beats`): against the piano of *Après un rêve* as MuseSounds plays it, on a clock
 that is known, half of the places are within 9 milliseconds, 95 % within 21, the worst 41 beside. With orchestra and

@@ -149,6 +149,11 @@ def states(ph: list[str]) -> list[str]:
     return [q for p in ph for q in ((SHUT[p], p) if p in SHUT else (p,))]
 
 
+def has(p: str) -> set[str]:
+    """What a sound is made of."""
+    return {f for f, x in zip(FEATURES, VECTORS[ID[p]]) if x == 1}
+
+
 def spoken(ph: list[str]) -> list[str]:
     """The other way: without the closures."""
     return [p for p in ph if p[-1] != "|"]

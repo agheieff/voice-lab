@@ -4,8 +4,8 @@ version = "2.0"
 description = "A singing voice learnt from recorded singers: a score with words in, singing out"
 readme = "README.md"
 requires-python = ">=3.12"
-license = "MIT AND Apache-2.0 AND OFL-1.1"  # vox/rmvpe.py, film/fonts; models and scores have terms of their own
-license-files = ["LICENSE", "licenses/*"]
+license = "MIT AND Apache-2.0 AND OFL-1.1 AND CC-BY-NC-SA-4.0"  # rmvpe.py, film/fonts, numbers in vox: MODELS.md
+license-files = ["LICENSE", "licenses/*", "vox/LICENSE.md"]
 dependencies = [
     "matplotlib>=3.10",
     "numpy>=2.0",

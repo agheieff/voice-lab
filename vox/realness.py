@@ -10,15 +10,13 @@ distance between two halves of the real recordings. It hears artefacts, not musi
 
 from __future__ import annotations
 
-import sys
-
 import numpy as np
 import torch
 import torch.nn.functional as F
 
 from .audio import SR, load, mel
 from .judge import Judge
-from .paths import DATA
+from .paths import DATA, given
 
 CLASSICAL = ("IT-Bass-1", "IT-Bass-2", "IT-Soprano-1", "DE-Tenor-1", "DE-Soprano-1", "FR-Tenor-1")
 SPAN = 2.0
@@ -96,8 +94,8 @@ def reference(ear: Ear, singers: tuple[str, ...] = CLASSICAL, clips: int = 24) -
 
 
 def main() -> None:
+    args = given(__doc__)
     torch.set_num_threads(8)
-    args = sys.argv[1:]
     like = None
     if "--like" in args:
         i = args.index("--like")

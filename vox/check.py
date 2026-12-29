@@ -28,7 +28,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from . import consonants, diction, ear, phones, vocoder, voice
+from . import consonants, diction, ear, hue, phones, tint, vocoder, voice
 from .audio import FPS, HOP, SR, mel, save
 from .data import LANGS, Timeline
 from .measure import _noise
@@ -56,6 +56,32 @@ def frames(tl: Timeline, a: int, n: int, dev: str) -> dict[str, torch.Tensor]:
     know = torch.from_numpy(core.astype(np.float32))[None].to(dev)
     return b | dict(shift=torch.zeros(1, device=dev), know_loud=know, know_noise=know,
                     know_tech=torch.full((1,), float(tl.f["tech_said"][a]), device=dev))
+
+
+def carded(cards: hue.Palette | None, singer: str, b: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    """What a voice is told beside the name if it goes by cards."""
+    if not cards:
+        return {}
+    return {k: v.to(b["f0"].device) for k, v in hue.asks(cards.mixed({singer: 1}), tint.frames(b)).items()}
+
+
+def finished(cards: hue.Palette, singers: list[str], ms: list[torch.Tensor], bs: list[dict[str, torch.Tensor]],
+             told: bool = True) -> list[torch.Tensor]:
+    """The pictures ms, (1, T, MELS), as they are heard: with what they lack of the cards of their singers laid over
+    them. told: whether the voice goes by cards, see sing.dressed. All clips of a singer are measured together, like the
+    parts of one piece: measured alone, every few seconds would be forced to the singer's average, and nobody sings like
+    that. From clip to clip a singer differs by 2 to 5 dB, and vox.critic missed it."""
+    out = list(ms)
+    for s in set(singers):
+        rows = [i for i, x in enumerate(singers) if x == s]
+        fs = [tint.frames(bs[i]) for i in rows]
+        f = {k: np.concatenate([x[k] for x in fs]) for k in fs[0]}
+        m = np.concatenate([ms[i][0].float().cpu().numpy() for i in rows])
+        more = hue.lacking(hue.shade(cards.mixed({s: 1}), f), m, f) if told else tint.gain(cards.colour(s), m, f)
+        ends = np.cumsum([ms[i].shape[1] for i in rows])
+        for i, part in zip(rows, np.split(more / 8.686, ends[:-1])):
+            out[i] = ms[i] + torch.from_numpy(part.astype(np.float32))[None].to(ms[i])
+    return out
 
 
 class Exam:
@@ -146,7 +172,7 @@ def main() -> None:
         if c["id"] in held and c["n"] > 350 and (not o.who or c["singer"] in o.who):
             by[c["singer"]].append(c)
     clips = [v[k] for k in range(60) for v in by.values() if len(v) > k][: o.n]
-    x = Exam(tl, clips, o.span, o.device)
+    x, cards = Exam(tl, clips, o.span, o.device), hue.Palette.of_voice(meta) if net.shape.hues else None
     nobody = net.ctx.singer.weight[-1][None, None]
     half = [np.concatenate([r[3] for r in x.rows[k::2]]) for k in (0, 1)]
     print(f"{o.voice} at step {meta['step']}: {len(clips)} clips, {len(by)} singers; one half of the recordings "
@@ -170,7 +196,7 @@ def main() -> None:
         return out
 
     for task, push, steps, plain in itertools.product(o.task, o.push, o.steps, o.diction):
-        t, ys, parts = time.time(), [], []
+        t, ms, fed, parts = time.time(), [], [], []
         for i, ((lab, c, *_), f, w) in enumerate(zip(x.rows, fs, sounds)):
             n, more = lab["n"], {}
             level = 0 if plain < 0 else 1 + round(254 * plain)
@@ -179,6 +205,8 @@ def main() -> None:
             if task != "plain":
                 f |= dict(who=nobody.expand(1, n, -1), bel=torch.full_like(f["bel"], 2),
                           know_tech=torch.zeros(1, device=o.device))
+            else:
+                f |= carded(cards, c["singer"], f)
             if task == "example":
                 more = dict(examples=others(c))
             elif task == "gap":
@@ -186,13 +214,17 @@ def main() -> None:
                 known = torch.ones(1, n, device=o.device)
                 known[:, part] = 0
                 f |= dict(known=known, heard=mel(w)[:, :n])
-            m = net.paint(f, steps=steps, push=push, seed=i, size=640 if more else 768, **more)
-            ys.append(voc(m, f["f0"])[0].float().cpu().numpy())
+            ms.append(net.paint(f, steps=steps, push=push, seed=i, size=640 if more else 768, **more))
+            fed.append(f)
             parts.append(part)
-            if o.save:
-                tag = f"{c['singer']}-{i}"
-                save(o.save / f"{tag}.sung.wav", w[0].cpu().numpy(), SR)
-                save(o.save / f"{tag}.{task}-{push:g}-{plain:g}.wav", ys[-1], SR)
+        who = [r[1]["singer"] for r in x.rows]
+        if cards and task == "plain":
+            ms = finished(cards, who, ms, fed)
+        ys = [voc(m, f["f0"])[0].float().cpu().numpy() for m, f in zip(ms, fed)]
+        if o.save:
+            for i, (s, w, y) in enumerate(zip(who, sounds, ys)):
+                save(o.save / f"{s}-{i}.sung.wav", w[0].cpu().numpy(), SR)
+                save(o.save / f"{s}-{i}.{task}-{push:g}-{plain:g}.wav", y, SR)
         t = time.time() - t
         name = f"{task}: push {push:g} steps {steps} diction " + (f"{plain:g}" if plain >= 0 else "open")
         print(f"{name:44s}", x.marks(ys, parts), f" {t:.0f} s", flush=True)

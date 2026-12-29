@@ -30,7 +30,7 @@ from .audio import FPS, MELS, NFFT, WINDOWS, mel
 from .data import LANGS, Timeline
 from .nets import Block
 from .pack import write_labels
-from .paths import MODELS, need
+from .paths import MODELS, given, need
 
 SIZE = 768
 # sounds the labels of a language do not tell apart; the recording decides
@@ -323,6 +323,7 @@ def vocalset(name: str) -> None:
 
 
 if __name__ == "__main__":
+    given(__doc__, 2)
     polite.claim()
     if sys.argv[1] == "vocalset":
         vocalset(sys.argv[2])

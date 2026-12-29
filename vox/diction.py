@@ -27,6 +27,10 @@ QUIET = [phones.ID[phones.SIL], phones.ID[phones.BREATH]]
 STRANGE = 4  # dB; one vowel in 25 is as far from the middle of eight renderings, in some songs hardly any
 WEAK = 40  # rank under which a consonant is sung again
 TAKEN = 0.2  # by how much surer the ear may be of another vowel. One recorded vowel in six passes that, and so do ours
+# What an English vowel may also be heard as when it is held: a classical singer sings "sun" and "earth" on an open a,
+# stays on the first half of a double vowel, and the higher the note, the less a short vowel differs from its long one.
+ALIKE = {"ʌ": "a ɐ ɑ ə", "ɑ": "a ɐ ʌ", "ə": "a ɐ ʌ ɝ œ", "ɝ": "ə œ ø", "æ": "a ɛ", "ɔ": "o oʊ", "ʊ": "u o", "u": "ʊ",
+         "ɪ": "i e", "i": "ɪ", "ɛ": "e æ", "aɪ": "a ɐ ɑ ʌ", "aʊ": "a ɐ ɑ ʌ", "eɪ": "e ɛ", "oʊ": "o ɔ", "ɔɪ": "o ɔ oʊ"}
 
 
 def places(ph: np.ndarray) -> list[tuple[int, int]]:
@@ -85,18 +89,19 @@ def _vowels() -> np.ndarray:
     return np.array([phones.ID[p] for p in phones.SYLLABIC])
 
 
-def mistaken(net: ear.Ear, x: torch.Tensor, voiced: np.ndarray, ph: np.ndarray, least: int = 8
-             ) -> list[tuple[int, int, float, str]]:
+def mistaken(net: ear.Ear, x: torch.Tensor, voiced: np.ndarray, ph: np.ndarray, least: int = 8,
+             alike: dict[str, str] | None = None) -> list[tuple[int, int, float, str]]:
     """(from, to, how much surer the ear is of another vowel, which) for every vowel in a row of frames; x: their sound.
-    Below 0 it is heard as itself."""
+    Below 0 it is heard as itself. alike: what counts as itself too, see ALIKE."""
     v = torch.from_numpy(voiced.astype(np.float32)).to(x.device)
     p, out = np.exp(ear.hear(net, x[: len(ph) * HOP], v).float().cpu().numpy()), []
     for a, b in vowels(ph, least):
         k = (b - a) // 4  # the middle; the ends belong to the neighbours too
         q = p[2 * (a + k):2 * (b - k)].mean(0)
-        rest = [i for i in _vowels() if i != ph[a]]
+        own = [ph[a], *(phones.ID[s] for s in (alike or {}).get(phones.SYMBOLS[ph[a]], "").split())]
+        rest = [i for i in _vowels() if i not in own]
         other = rest[int(q[rest].argmax())]
-        out.append((a, b, float(q[other] - q[ph[a]]), phones.SYMBOLS[other]))
+        out.append((a, b, float(q[other] - q[own].sum()), phones.SYMBOLS[other]))
     return out
 
 

@@ -272,7 +272,7 @@ def _rest(data: list, manner: dict, error: float, far: int = 12) -> dict:
         y = np.clip(y, -0.4, 0.4)
         ok = free & (np.append(s[1:, 0], np.inf) - s[:, 1] < 1e-3)
         each.append(s[free, 2])
-        for d in range(far):
+        for d in range(min(far, len(ok))):
             i = np.flatnonzero(ok[:len(ok) - d] & ok[d:]) if d else np.flatnonzero(ok)
             i = i[np.abs(s[i + d, 0] - s[i, 0] - d * np.median(s[:, 1] - s[:, 0])) < 0.5] if d else i
             sums[d] += (y[i] * y[i + d]).sum()
