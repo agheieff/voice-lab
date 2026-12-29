@@ -257,9 +257,13 @@ def test_a_recording_is_not_written_over(tmp_path, monkeypatch, capsys, main, wo
     assert (tmp_path / "aria.wav").read_bytes() == b"sung once"
 
 
+WITHOUT = "words.txt cannot be read without ffmpeg"  # what is said where it is missing
+
+
 @pytest.mark.parametrize("main, words, what", [
     (colour.main, "a.json aria.wav", "no recording aria.wav"), (tone.main, "aria.wav", "no recording aria.wav"),
-    (colour.main, "a.json words.txt", "from words.txt"), (tone.main, "words.txt", "can be read from words.txt"),
+    (colour.main, "a.json words.txt", f"from words.txt|{WITHOUT}"),
+    (tone.main, "words.txt", f"can be read from words.txt|{WITHOUT}"),
     (colour.main, "a.json VS-f88", "no card of 'VS-f88'"), (tone.main, "VS-f88", "no card of 'VS-f88'"),
     (tone.main, "nobody.json", "nobody.json"), (tone.main, "opera", "opera tenor")])
 def test_what_is_wrong_is_said_in_a_line(tmp_path, monkeypatch, main, words, what) -> None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import pickle
 import re
 import runpy
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -112,6 +113,7 @@ def test_nothing_of_an_earlier_run_is_taken_for_new(monkeypatch, tmp_path) -> No
         assert (d / name).read_bytes() == b"old"
 
 
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="no ffmpeg here")
 def test_a_flac_from_a_pipe_does_not_know_its_length(tmp_path: Path) -> None:
     x = np.sin(np.arange(SR) / 20).astype(np.float32) / 2
     raw = subprocess.run(["ffmpeg", "-v", "error", "-f", "f32le", "-ar", str(SR), "-ac", "1", "-i", "-", "-f", "flac",
