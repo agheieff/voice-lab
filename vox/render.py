@@ -1,11 +1,11 @@
 """Sing one line of a MusicXML score.
 
-    python -m vox.render SCORE.musicxml OUT.wav --lang it [--part Voice --verse 1 --singer IT-Bass-1]
+    python -m vox.render SCORE.musicxml OUT.wav --lang it [--part Voice --xml-voice 2 --verse 1 --singer IT-Bass-1]
 
 --singer takes one singer or a mix: --singer DE-Tenor-1:1 IT-Bass-2:2. Words come from the spelling; a
 lyric in square brackets gives the sounds themselves, [k o r], and then every syllable of the word needs
 them. Breath marks and rests are breaths; where they are too far apart, breaths are chosen, after
-punctuation if possible. The first voice of the part is read, and repeats are not unrolled. --list names
+punctuation if possible. Each MusicXML voice needs its own lyrics. Repeats are not unrolled. --list names
 the singers and the range in which each sang 96 % of the time, as MIDI pitches.
 
 --like RECORDING borrows voice and manner from a recording of somebody alone, a few seconds up to a minute; what is
@@ -38,12 +38,8 @@ LEAD = 0.8  # seconds before the first beat
 
 def song(path: Path, lang: str, part: str | None = None, verse: str = "1", transpose: int = 0,
          bpm: float | None = None, hard_c: bool = False, sway: float = 0.0, timing: dict | None = None,
-         seed: int = 0) -> tuple[score.Song, dict]:
-    if part is None:  # the first part that has words
-        part = next((p.get("id") for p in score.read(path).findall("part") if p.find(".//lyric") is not None), None)
-    notes, info = score.musicxml(path, part, verse) if part else ([], {})
-    if not any(n.get("lyric") for n in notes):
-        raise ValueError(f"no words under the notes of {path}" + (f", part {part}, verse {verse}" if part else ""))
+         seed: int = 0, *, xml_voice: str | int = "1", staff: str | int | None = None) -> tuple[score.Song, dict]:
+    notes, info = score.sung_line(path, part, verse, xml_voice=xml_voice, staff=staff)
     score.marked(notes, lang, info["dynamics"])
     tempi = info["tempi"] or [(0.0, 72.0)]
     if tempi[0][0] > 0:
@@ -56,7 +52,7 @@ def song(path: Path, lang: str, part: str | None = None, verse: str = "1", trans
         clock, notes = tempo.played(tempo.scored(notes, info, tempi), notes, timing, seed=seed)
     elif sway:
         clock = score.Clock(tempi, sway=rubato.sway(rubato.phrases(notes), sway))
-    return score.build(notes, lang, clock, transpose, hard_c), info | dict(clock=clock, part=part)
+    return score.build(notes, lang, clock, transpose, hard_c), info | dict(clock=clock)
 
 
 def main() -> None:
@@ -66,6 +62,8 @@ def main() -> None:
     a.add_argument("--list", action="store_true")
     a.add_argument("--lang", default="la", choices=LANGS, help="ja, ko and zh need sounds in brackets")
     a.add_argument("--part")
+    a.add_argument("--xml-voice", default="1", help="MusicXML voice within the part (default: 1)")
+    a.add_argument("--staff", help="limit the voice to this MusicXML staff")
     a.add_argument("--verse", default="1")
     a.add_argument("--singer", nargs="+", default=[])
     a.add_argument("--like", type=Path, help="a recording whose voice and manner to borrow")
@@ -109,7 +107,8 @@ def main() -> None:
         polite.claim()
     try:
         timing = tempo.asked(o.timing) if o.timing else {}
-        s, info = song(o.score, o.lang, o.part, o.verse, o.transpose, o.tempo, o.hard_c, o.sway, timing, o.seed)
+        s, info = song(o.score, o.lang, o.part, o.verse, o.transpose, o.tempo, o.hard_c, o.sway, timing, o.seed,
+                       xml_voice=o.xml_voice, staff=o.staff)
     except (KeyError, ValueError) as e:
         raise SystemExit(e.args[0]) from None
     except OSError as e:

@@ -65,7 +65,9 @@ python -m vox.render song.musicxml out.wav --lang de --part Soprano --singer DE-
 | --- | --- |
 | `--list` | the singers, and the range each one is at home in; outside it the words blur |
 | `--lang` | `it la fr de es en ru`; for `ja ko zh` write the sounds as lyrics, in brackets: `[k a]` |
-| `--part` | its name; without it, the first part that has words |
+| `--part` | name or id of the part. If omitted, the first part with words on the selected line and verse |
+| `--xml-voice`, `--staff` | the MusicXML voice id (default `1`) and, if needed, the staff number |
+| `--verse` | the number of the lyric to sing (default `1`) |
 | `--singer` | one singer or a mix: `DE-Tenor-1:1 IT-Bass-2:2`. For a language a singer never sang, mix in one who did |
 | `--fit` | 0 to 1: how far the voice goes towards this singer; 1 sets singers twice as far apart |
 | `--accent` | whose pronunciation; it brings much of that singer's voice along |
@@ -81,8 +83,17 @@ python -m vox.render song.musicxml out.wav --lang de --part Soprano --singer DE-
 | `--takes`, `--tries` | how many performances and renderings to choose the best from; with several renderings, places that did not come off are sung again |
 | `--seed` | another performance |
 
-Rests and breath marks are breaths. Where they are too far apart, more are added, after punctuation if possible. Only
-the first voice of a part is read, and repeats are not unrolled.
+Rests and breath marks are breaths. Where they are too far apart, more are added, after punctuation if possible.
+Repeats are not unrolled.
+
+If soprano and alto share a staff called `SA`, and the alto is written as MusicXML voice 2, sing the alto alone with
+
+```sh
+python -m vox.render song.musicxml alto.wav --lang en --part SA --xml-voice 2 --singer EN-Alto-1
+```
+
+Each line needs its own lyrics. If two staves in one part use the same voice id, add e.g. `--staff 2`.
+Notes written as a chord in one voice still give only its first pitch.
 
 Sounds in brackets work in every language, for whole words: `[k o r]`. Their symbols are in `vox/phones.py`. MuseScore
 puts a space inside a lyric with Ctrl+Space, on a Mac Opt+Space.
@@ -190,6 +201,23 @@ All it can hold is listed at the head of [`vox/stage.py`](vox/stage.py). A chang
 `vox.stage mix`. `vox.stage band` has MuseScore 4 play the instruments, which needs its MuseSounds; without
 `band.wav` the voices sing alone. The [film](film/README.md) needs ffmpeg but no graphics card, and is also made of a
 single line from `vox.render`.
+
+For two lines on one staff, give each its own row in `piece.json`. The `xml_voice` picks the notes and `voices`
+lists the singers who sing them. Add `staff` to a row if needed.
+
+```json
+{
+  "lang": "en",
+  "singers": [
+    {"part": "SA", "xml_voice": 1, "voices": ["IT-Soprano-1"]},
+    {"part": "SA", "xml_voice": 2, "voices": ["EN-Alto-1"]}
+  ]
+}
+```
+
+Run `vox.stage look` before writing `piece.json` to see the lines with lyrics. Here the stems are `SA-1.wav` and
+`SA-v2-1.wav`. Use `--only SA-v2` to sing just the alto line or `--only SA` for both. The same line names select
+whole lines of pronunciation in `sounds.json`. Specifying staff 1 and voice 2 gives the line name `SA-s1-v2`.
 
 The pieces of the listening page are in `songs/` in the same form. This sings them again:
 

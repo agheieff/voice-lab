@@ -275,15 +275,49 @@ def midi(pitch: ET.Element) -> int:
         float(pitch.findtext("alter") or 0))
 
 
-def musicxml(path: str | Path, part: str, verse: str = "1") -> tuple[list[dict], dict]:
+def _pitched(e: ET.Element) -> bool:
+    return e.find("pitch") is not None and e.find("chord") is None and e.find("grace") is None
+
+
+def lyric_lines(part: ET.Element, verse: str = "1") -> list[tuple[str, str]]:
+    """MusicXML voice and staff ids with lyrics, in the order in which they first sing."""
+    lines = {}
+    for n in part.iter("note"):
+        if _pitched(n) and any(ly.get("number", "1") == verse and ly.findtext("text") for ly in n.findall("lyric")):
+            lines[n.findtext("voice", "1"), n.findtext("staff", "1")] = None
+    return list(lines)
+
+
+def sung_line(path: str | Path, part: str | None, verse: str = "1", *, xml_voice: str | int = "1",
+              staff: str | int | None = None) -> tuple[list[dict], dict]:
+    """The requested line, in the first part with words on that line if no part was named."""
+    voice, staff = str(xml_voice), None if staff is None else str(staff)
+    if part is None:
+        for p in read(path).findall("part"):
+            if any(v == voice and (staff is None or s == staff) for v, s in lyric_lines(p, verse)):
+                part = p.get("id")
+                break
+    notes, info = musicxml(path, part, verse, xml_voice=voice, staff=staff) if part else ([], {})
+    if not any(n.get("lyric") for n in notes):
+        where = (f", part {part}" if part else "") + (f", staff {staff}" if staff else "")
+        raise ValueError(f"no words under the notes of {path}{where}, MusicXML voice {voice}, verse {verse}")
+    if staff is None and any(b["q"] < a["q"] + a["dur"] - 1e-6 for a, b in zip(notes, notes[1:])):
+        raise ValueError(f"overlapping notes in part {part}, MusicXML voice {voice}. Choose a staff.")
+    return notes, info | dict(part=part)
+
+
+def musicxml(path: str | Path, part: str, verse: str = "1", *, xml_voice: str | int = "1",
+             staff: str | int | None = None) -> tuple[list[dict], dict]:
     """One sung line of a MusicXML score: notes as in build(), and tempi, dynamics and bar starts; of all parts the
     fermatas (holds: quarter, length), words over the staff (marks), the bars with their time signature (measures) and
     numbers.
 
-    part is a name or an id; its first voice is read. Repeats are not unrolled. Grace notes are left out.
+    part is a name or an id. Read one MusicXML voice, optionally on one staff. Every voice advances the
+    measure cursor, even when its notes are left out. Repeats are not unrolled. Grace notes are left out.
     """
     root = read(path)
     pid = find(root, part)
+    voice, staff = str(xml_voice), None if staff is None else str(staff)
     notes: list[dict] = []
     info: dict = dict(tempi=[], dynamics=[], bars=[], repeats=[], measures=[], marks=[])
     info["numbers"], holds = [], {}
@@ -307,14 +341,16 @@ def musicxml(path: str | Path, part: str, verse: str = "1") -> tuple[list[dict],
                         if s.get("tempo"):
                             info["tempi"].append((q, float(s.get("tempo"))))
                     info["marks"] += [(q, w.text.strip()) for w in e.iter("words") if w.text]
-                    if p.get("id") == pid and (d := e.find("direction-type/dynamics")) is not None:
+                    if p.get("id") == pid and e.findtext("voice", voice) == voice and \
+                            (staff is None or e.findtext("staff", staff) == staff) and \
+                            (d := e.find("direction-type/dynamics")) is not None:
                         info["dynamics"].append((q, d[0].tag))
                 elif e.tag == "note":
                     d = int(e.findtext("duration") or 0) / div
                     if e.find("notations/fermata") is not None:
                         holds[q] = max(d, holds.get(q, 0.0))
-                    if p.get("id") == pid and e.find("grace") is None and e.findtext("voice", "1") == "1" \
-                            and e.find("chord") is None and e.find("pitch") is not None:
+                    if p.get("id") == pid and e.findtext("voice", "1") == voice and \
+                            (staff is None or e.findtext("staff", "1") == staff) and _pitched(e):
                         n = dict(q=q, dur=d, midi=midi(e.find("pitch")))
                         if any(t.get("type") == "stop" for t in e.findall("tie")):
                             n["tie"] = True
