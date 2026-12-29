@@ -64,7 +64,7 @@ python -m vox.render song.musicxml out.wav --lang de --part Soprano --singer DE-
 | `--part`, `--verse` | the name of the part, without it the first one that has words; the number of the lyric, 1 if left out |
 | `--xml-voice`, `--staff` | `2` for the second voice on a staff, by its number in MusicXML; the staff too, if two of them use the same numbers |
 | `--singer` | one singer or a mix: `DE-Tenor-1:1 IT-Bass-2:2`. For a language a singer never sang, mix in one who did |
-| `--fit` | 0 to 1: how far the voice goes towards this singer; 1 sets singers twice as far apart |
+| `--fit` | 0 to 1: how far the voice goes towards this singer; 1 sets singers twice as far apart. Usual is 0, after `--like` 1 |
 | `--accent` | whose pronunciation; it brings much of that singer's voice along |
 | `--manner` | whose way of singing |
 | `--pop`, `--tech 4` | plain instead of classical; breathy |
@@ -117,11 +117,11 @@ milliseconds, decibels, and most of it can be read from a recording into the sam
 | single notes: vibrato, slides, swell, attack, early or late | `--take` | `vox.take` | [TAKES.md](TAKES.md) |
 | habits: how wide the vibrato usually is, how notes swell | `--habits` | `vox.manner` | [TAKES.md](TAKES.md#habits) |
 | the voice itself: bright, dark, ring, breath, every vowel | `--colour` | `vox.colour` | [COLOUR.md](COLOUR.md) |
-| what it is to come out like, whoever sings: opera, early music, choir | `--colour '{"tone": "opera"}'` | `vox.tone` | [COLOUR.md](COLOUR.md#a-tone) |
+| as trained singers have it, whoever sings, or heavier, or lighter | `--colour '{"tone": "opera", "chest": 1}'` | `vox.tone` | [COLOUR.md](COLOUR.md#a-tone) |
 | tempo and rubato, bar by bar if you like | `--timing` | `vox.tempo_learn` | [TEMPO.md](TEMPO.md) |
 | trills, appoggiaturas, small notes | `--ornaments` | `vox.ornament_read` | [ORNAMENTS.md](ORNAMENTS.md) |
 | another sound: a more open vowel, an r of the tongue | `--say` | | [TAKES.md](TAKES.md#other-sounds) |
-| time by the words, recitative | `piece.json` | | [DECLAIM.md](DECLAIM.md) |
+| time by the words, recitative, the words of a quick aria declaimed | `piece.json` | | [DECLAIM.md](DECLAIM.md) |
 | hall, balance and pitch, with all of the above | `piece.json` | `vox.like` | [SECOND.md](SECOND.md) |
 | an old disc, a tape, a telephone | `vox.wear` | `vox.like_medium` | [OLD.md](OLD.md#a-medium-in-numbers) |
 
@@ -175,6 +175,13 @@ python -m vox.render song.musicxml out.wav --lang it --like recording.wav       
 ```
 
 WAV, FLAC, OGG and MP3 are read as they are, a phone's `.m4a` if [ffmpeg](https://ffmpeg.org) is installed.
+
+Such a voice goes twice as far from that of nobody in particular as it would by itself, `--fit 1`, and gets the colour
+of the recording, `--colour own`, if that is 20 seconds long or more and `--clean` is not said; the command says which.
+With both it was taken for the right person twice as often, and its sounds were less plain
+([how near](COLOUR.md#after-a-recording)). `--fit 0.5 --colour own:0.5` does half of both, `--fit 0 --colour own:0`
+neither. After a recording made in a room or by telephone `--colour own:0` is better: its colour is mostly the
+microphone's.
 
 `vox.mend` changes a recording and leaves the rest of it as it is, sample by sample, as mono at 44.1 kHz. The words in
 braces are sung in the hole, 3.10 to 4.25 seconds here, on the melody that is there now or on another one
@@ -309,12 +316,17 @@ the same singers in their own recordings:
 
 - **Expression** comes from the notes, the marks in the score and habit. The voice does not know what the words mean.
 - **Russian**, of which there is one singer, and any words outside a singer's range.
-- **Borrowed voices** are similar voices, not the same person's. In 100 pieces of four seconds a program that recognises
-  speakers picked the right one of 46 singers 3 times, with the colour read as well 10 times, and 90 times in these
-  strangers' own recordings ([COLOUR.md](COLOUR.md#how-near)). Their vibrato comes out at three quarters of its width;
-  habits read from half a minute to a minute bring it to all of it ([TAKES.md](TAKES.md#how-near)).
-- **Sopranos** have little ring, between 2.4 and 3.6 kHz, like most of the sopranos they learnt from. A
-  [tone](COLOUR.md#a-tone) can ask for more.
+- **Borrowed voices** are similar voices, not the same person's. In 100 pieces of four seconds three programs that tell
+  voices apart picked the right one of 68 people 21 times on average, 10 times if the example had been worn by a program
+  as by a cheap microphone in a room, and 70 times in these strangers' own recordings
+  ([COLOUR.md](COLOUR.md#after-a-recording)). Their vibrato comes out at three quarters of its width; habits read from
+  half a minute to a minute bring it to all of it ([TAKES.md](TAKES.md#how-near)).
+- **Sopranos** have little ring, between 2.4 and 3.6 kHz, like most of those they learnt from. A
+  [tone](COLOUR.md#a-tone) takes more of it away, for the trained women it goes by have less still. By hand a colour
+  brings some of it back: `"ring": 4`.
+- **Loud singing** is only a matter of volume so far. Singers' voices also become brighter when they get louder; these
+  do not ([COLOUR.md](COLOUR.md#heavy-and-light)).
+- **Long quick runs** on one vowel can drift into another vowel.
 - **Recordings** have to be of one voice alone. Out of an orchestra it must first be separated with another program, and
   what that leaves is worn like an old record. [OLD.md](OLD.md) says how far such recordings can be mended.
 - **The last step** is a published vocoder, used as it is. Recordings that only went through it are told from the

@@ -109,10 +109,13 @@ The command prints where it has put every sound. If that is wrong, the words can
 --words "cara@3.2,3.9 sposa@4.4,5.0"                # when every vowel begins
 ```
 
-A tenth of a second is near enough. Times of the vowels help most. `voice2` needs those of all vowels then, and no
-longer listens for the consonants; the later voice takes any mixture of the two. Times from a recogniser are worth
-having, too, but it gives a rest to the word that follows; therefore a word may begin later than it is said to, never
-earlier.
+A tenth of a second is near enough. Times of the vowels help most, those of all vowels more than those of some: then no
+consonant is looked for in the noise, where next to nothing is left of an s or an f, but all are put where singers have
+them. On the four solos below, with every vowel in its right place, a recogniser understood 42 % of the words when `ear`
+had laid the consonants, and 63 to 75 % this way (the later voice, three seeds); another one 45 %, and 52 to 62.
+`voice2` needs the times of all vowels, if of any; the later voice takes any mixture of the two. Times from a recogniser
+are worth having, too, but it gives a rest to the word that follows; therefore a word may begin later than it is said
+to, never earlier.
 
 On four solos, worn like a disc and taken out of their orchestra again, the command alone laid 28 % of the vowels more
 than a quarter of a second beside the truth; told when every line begins, 25 %; told when every word begins, as another

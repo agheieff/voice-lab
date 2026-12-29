@@ -261,14 +261,14 @@ class Voice(nn.Module):
     @torch.inference_mode()
     def paint(self, b: dict[str, Tensor], steps: int = 8, seed: int = 0, heat: float = 0.9, push: float = 1.0,
               size: int = 768, lap: int = 256, examples: list[dict[str, Tensor]] = (), anew: bool = False,
-              fit: float = 0.0) -> Tensor:
+              fit: float | Tensor = 0.0) -> Tensor:
         """Mel (1, T, 128) for one performance of any length.
 
         push > 1 exaggerates what the sounds and the singer add over a voice that was told neither,
         which sharpens the articulation. Long pieces are painted in overlapping windows that agree on every step.
         heat < 1 takes some of the chance out of it; the treble is a little restless otherwise.
         fit > 0 goes further from what nobody in particular would do with the same words and curves, towards the
-        singer that is asked for.
+        singer that is asked for; (1, T): so far in every frame.
 
         Frames where b["known"] is 1 are taken from b["heard"], a mel, and the rest is made to fit them. known may also
         say it band by band, (1, T, 128), if only the treble is to be painted. anew: what is heard is only listened to,
@@ -282,6 +282,9 @@ class Voice(nn.Module):
         full = max(size, -(-n // k) * k)
         dev = b["f0"].device
         b = {q: _stretch(v, full) if v.ndim >= 2 else v for q, v in b.items()}
+        further = bool(fit.any()) if isinstance(fit, Tensor) else bool(fit)
+        if isinstance(fit, Tensor):
+            fit = _stretch(fit.to(b["f0"]), full)[..., None]
         if self.shape.wash:
             b.setdefault("wash", torch.zeros(1, full, MELS, device=dev))
         if examples:
@@ -311,7 +314,7 @@ class Voice(nn.Module):
                     hs = [(hs[0][0], rows["timbre"])]
                 if push != 1:
                     hs.append(self.listen(rows | dict(told=torch.zeros(len(at), device=dev))))
-                if fit:  # the same words and curves, sung by nobody in particular, and by the singer without any accent
+                if further:  # the same words and curves, by nobody in particular, and by the singer without any accent
                     bare = {q: v[:, p:] if v.ndim >= 2 and v.shape[1] == p + size else v for q, v in rows.items()}
                     own = bare.pop("timbre", None)
                     blind = {q: torch.zeros_like(bare[q]) for q in ("know_hue", "know_facts") if q in bare}
@@ -347,7 +350,7 @@ class Voice(nn.Module):
                     v = [self.velocity(xs, t.expand(len(at)), h, who).float()[:, p:] for h, who in hs[:1 + (much != 1)]]
                 total = total + join(v[0] if much == 1 else v[1] + much * (v[0] - v[1]))
             total = total / len(views)
-            if fit:
+            if further:
                 xs = torch.cat([x[:, a:a + size] for a in at])
                 if "known" in b and not anew:
                     k = torch.cat([b["known"][:, a:a + size] for a in at]) > 0

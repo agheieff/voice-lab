@@ -81,6 +81,13 @@ def at(eq: np.ndarray, f: np.ndarray) -> np.ndarray:
     return eq[k, i] * (1 - x + i) + eq[k, i + 1] * (x - i)
 
 
+def beyond(u: np.ndarray, h: np.ndarray) -> np.ndarray:
+    """What the curves in u, (T, POINTS + 1), leave open of the first overtone, the last of them, at heights h: that is
+    what a card or a tone says of it."""
+    f0 = 440 * 2 ** (h - 0.75)
+    return u[:, -1] - at(u[:, :-1], f0) + at(u[:, :-1], 2 * f0)
+
+
 def mean(x: np.ndarray) -> np.ndarray:
     """The average over the rows, 0 where nothing was heard."""
     on = np.isfinite(x)
@@ -115,6 +122,11 @@ def height(f0: np.ndarray) -> np.ndarray:
 
 # -- singers in general --
 
+def short(x: np.ndarray, digits: int) -> list | float:
+    """For a file, with so many digits."""
+    return [short(y, digits) for y in x] if np.ndim(x) else float(f"{x:.{digits}g}")
+
+
 @dataclass(eq=False)
 class General:
     """What singers do on average with every vowel, at every height and level. Everybody counts the same in it."""
@@ -122,8 +134,11 @@ class General:
     way: np.ndarray  # (5 + 2 for every vowel, points): the spectrum in dB against the level of the frame
     air: np.ndarray  # the same for the breath in the tone, dB against the voice
     first: np.ndarray  # and for the first overtone, dB against the second
-    sure: np.ndarray  # by point, and for the first overtone: pieces of a singer that tell as much as the average of all
-    hiss: dict[str, tuple[float, float]]  # s and ʃ: the middle of their power in octaves, dB over the vowel beside
+    sure: np.ndarray | None = None  # by point, and for the first overtone: pieces of a singer that tell as much as the
+    # average of all
+    hiss: dict[str, tuple[float, float]] | None = None  # s and ʃ: the middle of their power in octaves, dB over the
+    # vowel beside
+    heard: tuple | None = None  # heights and levels, lowest and highest; beyond them it says what it says at the end
 
     @staticmethod
     @cache
@@ -132,10 +147,13 @@ class General:
         return General(d["vowels"], *(np.array(d[k]) for k in ("way", "air", "first", "sure")),
                        {k: tuple(v) for k, v in d["hiss"].items()})
 
-    def save(self, path: Path = Path(__file__).parent / "colour.json") -> None:
-        def short(x: np.ndarray, digits: int) -> list:
-            return [short(y, digits) for y in x] if np.ndim(x) else float(f"{x:.{digits}g}")
+    @staticmethod
+    def trained(d: dict) -> General:
+        """What trained singers do beyond singers in general, from a part of trained.json: to be held against what
+        `seen` finds."""
+        return General(d["vowels"], *(np.array(d[k]) for k in ("way", "air", "first")), heard=d["heard"])
 
+    def save(self, path: Path = Path(__file__).parent / "colour.json") -> None:
         d = dict(vowels=self.vowels, way=short(self.way, 3), air=short(self.air, 3), first=short(self.first, 3),
                  sure=short(self.sure, 2), hiss={k: short(np.array(v), 4) for k, v in self.hiss.items()})
         path.write_text(json.dumps(d, ensure_ascii=False) + "\n", "utf-8")
@@ -152,6 +170,8 @@ class General:
     def rows(self, ph: np.ndarray, h: np.ndarray, loud: np.ndarray) -> np.ndarray:
         """What a spectrum depends on: height, in three stretches, and level in 10 dB above -20; the vowel, and its
         height."""
+        if self.heard:
+            h, loud = (np.clip(v, *ends) for v, ends in zip((h, loud), self.heard))
         x = np.zeros((len(ph), len(self.way)))
         x[:, 0], x[:, 1], x[:, 2] = 1, np.minimum(h, 0), np.clip(h, 0, 0.75)
         x[:, 3], x[:, 4] = np.maximum(h - 0.75, 0), (loud + 20) / 10
@@ -164,6 +184,12 @@ class General:
         """What was seen, against what singers in general have there."""
         a = self.rows(x.ph, x.h, x.loud)
         return replace(x, d=x.d - a @ self.way, air=x.air - a @ self.air, first=x.first - a @ self.first)
+
+
+@cache
+def trained() -> dict[str, dict]:
+    """What trained singers do (tone_read.py made it): "women", "tenors", "basses", see General.trained, and "chest"."""
+    return json.loads((Path(__file__).parent / "trained.json").read_text("utf-8"))
 
 
 # -- one singer --
@@ -193,6 +219,15 @@ def held(f: dict[str, np.ndarray], n: int, near: int = 4) -> np.ndarray:
     """Which of the first n frames are well inside a sung vowel that was heard rightly."""
     q = VOWEL[f["ph"][:n]] & (f["since"][:n] > near) & (f["until"][:n] > near) & (f["voiced"][:n] > 0)
     return q & (np.asarray(f["ok"])[:n] > 0) if "ok" in f else q
+
+
+def louder(h: np.ndarray, loud: np.ndarray) -> np.ndarray:
+    """Which are in the louder half of what is sung within a semitone of them."""
+    keep, note = np.zeros(len(h), bool), 60 + 12 * h
+    for n in range(36, 90, 2):
+        if (q := np.abs(note - n) <= 1).sum() >= 10:
+            keep[q] |= loud[q] >= np.median(loud[q])
+    return keep
 
 
 def look(m: np.ndarray, f: dict[str, np.ndarray]) -> Seen:

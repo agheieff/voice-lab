@@ -68,7 +68,7 @@ def carded(cards: hue.Palette | None, singer: str, b: dict[str, torch.Tensor]) -
 def finished(cards: hue.Palette, singers: list[str], ms: list[torch.Tensor], bs: list[dict[str, torch.Tensor]],
              told: bool = True) -> list[torch.Tensor]:
     """The pictures ms, (1, T, MELS), as they are heard: with what they lack of the cards of their singers laid over
-    them. told: whether the voice goes by cards, see sing.dressed. All clips of a singer are measured together, like the
+    them. told: whether the voice goes by cards, see Singer.over. All clips of a singer are measured together, like the
     parts of one piece: measured alone, every few seconds would be forced to the singer's average, and nobody sings like
     that. From clip to clip a singer differs by 2 to 5 dB, and vox.critic missed it."""
     out = list(ms)

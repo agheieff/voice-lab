@@ -34,6 +34,8 @@ class Link:
     beat: float | None = None  # where the score has it
     under: int | None = None  # the note its first consonants are counted to, if it is the one before
     written: float | None = None  # how many seconds it lasts in the score
+    closes: dict[str, int] = field(default_factory=dict)  # which sounds of the tail close the syllable, see sing.plan
+    double: bool = False  # the first sound of the onset ends the syllable before too
 
     @property
     def start(self) -> float:
@@ -45,7 +47,8 @@ def _sounds(c: dict) -> list[dict]:
     t, new, out = [*c["t0"], c["n"] / FPS], held(c), []
     for i, p in enumerate(c["ph"]):
         if new[i]:
-            out.append(dict(ph=p, a=t[i], word=c["word"][i], turns=[(t[i], c["pitch"][i])]))
+            out.append(dict(ph=p, a=t[i], word=c["word"][i], turns=[(t[i], c["pitch"][i])],
+                            closes=c["closes"][i] if "closes" in c else 0))
         elif c["pitch"][i] != out[-1]["turns"][-1][1]:
             out[-1]["turns"].append((t[i], c["pitch"][i]))
         out[-1]["b"] = t[i + 1]
@@ -60,6 +63,10 @@ def _coda(between: list[dict], word: int) -> int:
     kinds = [s["ph"].rstrip("|") for s in between]
     groups = [i for i in range(len(kinds)) if i == 0 or kinds[i] != kinds[i - 1]]
     return 0 if len(groups) < 2 or len(groups) == 2 and kinds[-1] in GLIDES else groups[1]
+
+
+def _closes(tail: list[dict]) -> dict[str, int]:
+    return {y["ph"]: y["closes"] for y in tail if y["closes"]}
 
 
 def links(c: dict, starts: list[tuple[float, int]] | None = None, codas: list[int] | None = None) -> list[Link]:
@@ -103,17 +110,18 @@ def links(c: dict, starts: list[tuple[float, int]] | None = None, codas: list[in
                 m = _coda(before, x["word"]) if not codas or codas[k - 1] < 0 else codas[k - 1]
                 tail, on = (before[:m], before[m:]) if k else ([], before)
             n.onset = [(y["ph"], y["b"] - y["a"]) for y in on]
+            n.double = bool(on) and on[0]["closes"] == 2
             if on and on[0]["turns"][0][1] != midi:
                 n.under = on[0]["turns"][0][1]
             if k:
-                out[-1].tail = [(y["ph"], y["b"] - y["a"]) for y in tail]
+                out[-1].tail, out[-1].closes = [(y["ph"], y["b"] - y["a"]) for y in tail], _closes(tail)
                 if r:
                     out[-1].end = (tail or [s[core[k - 1]]])[-1]["b"]
         out.append(n)
     if out:
         after = s[core[-1] + 1:]
         q = min((j for j, y in enumerate(after) if y["ph"] in REST), default=len(after))
-        out[-1].tail = [(y["ph"], y["b"] - y["a"]) for y in after[:q]]
+        out[-1].tail, out[-1].closes = [(y["ph"], y["b"] - y["a"]) for y in after[:q]], _closes(after[:q])
         out[-1].end = (after[:q] or [s[core[-1]]])[-1]["b"]
     return out
 
@@ -178,12 +186,12 @@ def notes(row: list[Link], say: list[dict], first: int = 0) -> list[Note]:
 
 def clip(row: list[Link], total: float, like: dict) -> dict:
     """Labels again. total: seconds of the whole; like: a clip whose other facts are taken over."""
-    ph, t0, word, pitch = [], [], [], []
+    ph, t0, word, pitch, closes = [], [], [], [], []
 
-    def add(p: str, t: float, w: int, m: int) -> None:
+    def add(p: str, t: float, w: int, m: int, c: int = 0) -> None:
         if t0 and t - t0[-1] < 1e-4 and p in REST:
             return
-        ph.append(p), t0.append(max(0.0, t)), word.append(w), pitch.append(m)
+        ph.append(p), t0.append(max(0.0, t)), word.append(w), pitch.append(m), closes.append(c)
 
     now = 0.0
     for k, n in enumerate(row):
@@ -198,8 +206,8 @@ def clip(row: list[Link], total: float, like: dict) -> dict:
                     add(p, now if j == 0 and p == phones.SIL else a, -1, 0)
                     a += d
             a = start
-            for p, d in n.onset:
-                add(p, a, n.word, n.midi if n.under is None else n.under)
+            for j, (p, d) in enumerate(n.onset):
+                add(p, a, n.word, n.midi if n.under is None else n.under, 2 * (n.double and j == 0))
                 a += d
             add(n.ph, n.at, n.word, n.midi)
         else:
@@ -207,7 +215,7 @@ def clip(row: list[Link], total: float, like: dict) -> dict:
         end = n.end if n.end is not None else row[k + 1].start if row[k + 1].ph else row[k + 1].at
         a = end - sum(d for _, d in n.tail)
         for p, d in n.tail:
-            add(p, a, n.word, n.midi)
+            add(p, a, n.word, n.midi, n.closes.get(p, 0))
             a += d
         now = end
     if total > now + 1e-4:
@@ -221,7 +229,8 @@ def clip(row: list[Link], total: float, like: dict) -> dict:
         tech[w] = x
     return like | dict(ph=ph, t0=[round(t, 6) for t in t0], word=word, pitch=pitch, n=int(total * FPS + 1e-6),
                        kind=[2 if w >= 0 else 1 for w in word], notedur=[0] * m, tech=[tech.get(w, 0) for w in word],
-                       guess=[0] * m, **({k: [0] * m for k in ("bad", "clear", "long") if k in like}))
+                       guess=[0] * m, **({k: [0] * m for k in ("bad", "clear", "long") if k in like}),
+                       **(dict(closes=closes) if "closes" in like else {}))
 
 
 __all__ = ["Link", "links", "clip", "label_frames", "notes", "phrases", "stretches", "vowel_ends"]

@@ -16,6 +16,7 @@ import re
 import numpy as np
 
 from . import phones, stress
+from .audio import FPS
 from .score import Clock, Song, Syllable
 
 STOP = re.compile(r"[.;:!?…]\W*$")
@@ -136,6 +137,55 @@ def speak(song: Song, clock: Clock, places: list[tuple[float, float, float]], ow
         q.append(min(b, clock.quarter(on[-1] + d[-1])))
         t.append(on[0] + (new + d - sung).sum())
     return clock.through(np.array(q), np.array(t)) if q else clock
+
+
+# A way of singing by its name: what of Style it sets, unless that is said by hand. In quick arias a singer who
+# declaims does what our timing and our performer do not, or not enough; DECLAIM.md has the numbers
+WAYS = {"declaimed": dict(closed=1.0, detach=5.0, stay=1.0, accents=2.5)}
+SHUT = 0.65, 0.17  # consonants that close a syllable have this share of the time from vowel to vowel, at most so long
+VOWEL = 0.07  # but the vowel keeps so many seconds, as it does there
+ASIDE = {"l": 5.0, "n": 3.0}  # and by so many dB such an l or n is softer than the voice sings it
+STROKES, LATE = 0.085, 0.03  # seconds of a double r, and how late the vowel after it may come for its sake
+STROKE, DEEP = 3, 14.0  # frames from stroke to stroke, 35 ms, and by how many dB the sound falls in one at most
+RUN, DIP = 0.2, 0.016  # seconds: a note of a run is shorter; how wide the gap is that parts it from the one before
+STAY = 0.25, 1.0, 0.06  # seconds: last vowels from which length to which are held, and how long before the end let go
+
+
+def closing(d: np.ndarray, held: np.ndarray, room: float, usual: float, much: float) -> tuple[np.ndarray, float]:
+    """Seconds of the consonants d between two vowels, of which the first closes a syllable: ven-det-ta, al-ma; and the
+    share of the time that they may take. room: from vowel to vowel; usual: the share that they may take anyway; held:
+    which can be held, as a closure, m or s can, and an opening or a glide cannot."""
+    share, most = SHUT
+    have = min(d.sum(), usual * room)
+    want = have + much * max(0.0, min(share * room, most, room - VOWEL) - have)
+    want = min(want, max(have, room - VOWEL))  # also if somebody wants more than all of it
+    more = want - d.sum()
+    return d * (1 + more / d[held].sum() * held) if more > 0 and held.any() else d, max(usual, want / max(room, 1e-3))
+
+
+def detached(ph: np.ndarray, vowel: np.ndarray, note: np.ndarray, first: np.ndarray, deep: float) -> np.ndarray:
+    """dB for every frame: by `deep` the level falls where a new note of a run begins on the same vowel."""
+    out, t = np.zeros(len(ph)), np.arange(len(ph))
+    long = np.diff(np.append(first, len(ph))) / FPS
+    for k in range(1, len(first)):
+        i = first[k]
+        if min(long[k - 1], long[k]) < RUN and vowel[i - 1] and vowel[i] and ph[i - 1] == ph[i] and note[i - 1] > 0:
+            out = np.minimum(out, -deep * np.exp(-0.5 * ((t - i) / (DIP * FPS)) ** 2))
+    return out
+
+
+def stayed(loud: np.ndarray, vowel: np.ndarray, spans: list[tuple[int, int]], much: float) -> np.ndarray:
+    """dB for every frame that a last syllable lacks to keep its voice to the end; more than all of it, above 1, there
+    is not. spans: from its vowel to its end."""
+    (least, most, go), out = STAY, np.zeros(len(loud))
+    for a, e in spans:
+        e = a + int(np.argmin(np.append(vowel[a:e], False)))
+        t = np.arange(e - a) / FPS
+        if least < len(t) / FPS < most:
+            full = np.median(loud[a:e][(t > 0.04) & (t < len(t) / FPS / 2)]) - 2
+            go_on = (t > 0.04) * np.clip((len(t) / FPS - t) / go, 0, 1)
+            out[a:e] = min(much, 1.0) * np.maximum(0, full - loud[a:e]) * go_on
+    return out
 
 
 def approach(song: Song, own: dict | None = None) -> list[dict]:

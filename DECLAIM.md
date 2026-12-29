@@ -12,6 +12,7 @@ In `piece.json`:
     "stress": {"belinda": 2}             the second syllable carries this word; 0 for a word that leans on others
     "style": {"words": 1.0}              how much the words have to say in measured music; without it, nothing
     "style": {"accents": 3.0}            a syllable that carries its word is 3 dB louder than a weak one, see below
+    "style": {"way": "declaimed"}        the words declaimed; what it is for and what not, see below
     "style": {"approach": false}         the notes of a recitative begin as the performer likes, see below
     "tempo": [["6:3", 44, "step"], ...]  in a recitative: the pace of every phrase, by hand
 
@@ -112,14 +113,17 @@ are no louder: against the vowel every kind of sound is within 1 dB.
 The network that times the consonants does not know the words. In our pieces they are right before a weak syllable,
 within 9 %, except in English, 15 % short. Before a strong one it makes them too short: by 24 % in English, 21 % in
 Italian, 18 % in Latin, 15 % in German, 4 % in French. `firm` of `sing.Style` mends that: 1, the default, as singers
-have it, 0 as the network has it. Left over with 1 are 7 % in Italian, 5 % in English, 3 % or less in the others. A
+have it, 0 as the network has it. Left over with 1 are 6 % in Italian, 5 % in English, 3 % or less in the others. A
 strong syllable's consonants get 11 to 30 ms more in the middle, one in ten more than 17 to 51, taken from the vowel or
 the breath before them; no syllable's vowel begins at another moment.
 
 A quick note has to leave some time to its vowel. The consonants before the next vowel may take 85 % of a note that
 lasts up to 0.2 s, 70 % at 0.35 s and 55 % from 0.7 s on. In recordings in six languages one note in four gives that
 much or more to three consonants. A syllable that has only this one note keeps 70 ms of vowel, or 45 % of a very short
-note.
+note, except where five or more consonants meet on a note under 0.2 s (selbst Pracht, and spring).
+
+A double consonant is one long sound, also where both halves are written into one syllable, as in guer-rie or dell': no
+recording has two short ones there.
 
 How strong a consonant is depends on the note: against its vowel the s of the French soprano has -1 dB below C4, -7 up
 to E4 and -13 above it. So compare at the same pitch only.
@@ -127,6 +131,49 @@ to E4 and -13 above it. So compare at the same pitch only.
 Between two words with vowels that meet ("now a", "me on") singers go on: in 58 such places of 1957 the level dips by
 2 dB (in a run on one vowel by 0.2, over an l, m, n or r by 4). Without a comma the voice stopped in 1 of 49 places,
 with one in 3 of 9.
+
+## Declaimed
+
+In a quick aria nearly every note has a syllable of its own. `"way": "declaimed"` sings it as one singer declaimed such
+an aria, who accented by length more than by level: what matters is that closed and open syllables differ. The sizes
+were read from one performance and rounded; so they are a beginning, not a norm. Each of the four is also a dial of
+`style`; what is said by hand counts more, and 0 is none of it. `stay` ends at 1; `closed` may go beyond, but the vowel
+keeps its 0.07 s and no sound falls by more than 14 dB.
+
+**It does not suit everything.** It is meant for recitative and for places that are to be shouted or spoken. In a
+measured aria with quick runs it pulls notes off the beat and can sound worse than without: `detach` lets the level fall
+just where a new note of a run begins, and it is back only 30 to 40 ms later. Try both.
+
+| Dial | What | Without | With |
+| --- | --- | --- | --- |
+| `closed`: 1 | Consonants that close a syllable (ven-det-ta, al-ma) take up to two thirds of the time from vowel to vowel, 0.17 s at most, and the vowel before them is short, but not under 0.07 s for their sake | a double t 0.08 s, the vowel before it 0.17 | 0.16 and 0.09 |
+| | A double r written into one syllable (guer-rie) that is still shorter than 85 ms, the time of two strokes of the tongue, gets so much, as far as the next vowel can wait for it, 30 ms at most | 0.05 s | 0.12 |
+| | A long r that is double or closes a syllable gets another stroke before and after the one the voice makes, where there is room; a single one before a vowel (amore, cara) keeps its one | 1 stroke | a double r 2, one before another consonant 1 |
+| | An l or n before a consonant of the next syllable (al-ma, ven-de) steps back behind its vowel, by 5 and 3 dB, a double one (al lembo, dell'orto, an-no) by twice that | 4 and 5 dB under it, double ones 3 and 5 | 9 and 9, double ones 15 and 13 |
+| `detach`: 5 | dB by which the level falls just where a new note of a run begins, for 40 ms | 1.3 dB in all | 5 |
+| `stay`: 1 | A last syllable up to a second long keeps its voice until 60 ms before it ends | 0.38 of 0.5 s | 0.45 |
+| `accents`: 2.5 | dB between a syllable that carries its word and the weak ones beside it; so much is asked, in the sound it is less | 0.1 dB | 1.7 |
+
+The last two columns are medians over a line of plain words, 34 s long, 120 quarters a minute with a syllable on every
+eighth, sung by the published models as `IT-Soprano-1` and `IT-Bass-1`, three seeds each: lengths from the plan, the
+rest from the sound.
+
+`accents` is more than was read from that performance, because words need it: an outside recogniser, asked phrase by
+phrase, wrote down 48 % of the words of one quick Italian aria without the way, 41 % with it and `accents` 1, 49 % with
+it and 2.5, each the mean of three seeds (46 to 50, 40 to 43, 46 to 54), with an earlier version of this code and a
+performer that is not published. So the way makes the words no clearer for a machine, only no less clear; what it
+changes is how they are said. These are measurements and do not say how it sounds. Compare with several seeds: one alone
+had said 56 against 41 %.
+
+What a consonant does, the plan says (`closes`), not its length: a single l or n that begins a syllable (la luna, nuovo)
+is mostly as long as a double one, and stays as it is; so does one before a rest, and one that is made longer by hand.
+And one at the end of a word goes over to the next vowel (per amor, non è, not at, el alma, also glo-ria): singers of
+the sets give it 86 ms in Italian, 114 in English and 117 in Spanish, the same sounds inside a word 68, 104 and 118, and
+221, 184 and 166 with another consonant after them. So it is not lengthened there. In German the three are 162, 130 and
+227 ms, a third of the way from the second to the third, and there it is lengthened; Latin is taken for Italian.
+
+What the singer also did and we do not: after a heavy cluster the vowels came some 40 ms after the beat, the
+others 20 ms.
 
 ## Breath
 
@@ -153,7 +200,8 @@ The singers the voices learnt from hardly accent by level either. With pitch, le
 a syllable that carries its word is louder than a weak one by 0.3 to 0.6 dB in Italian, 0.9 to 1.0 in German, 0.2 to 0.5
 in English, 0 to 0.1 in Spanish and -0.4 to -0.2 in French (two or three singers each, 7,000 to 28,000 notes a singer).
 They make it 1.2 to 1.6 times as long. So a voice left to itself does not accent. `accents` is a number in dB, 0 unless
-a piece asks. An aria of Handel's may want 3; that is taste, not measurement.
+a piece asks. In one quick aria, declaimed, it was 1 to 2, and weak last syllables were as loud as their neighbours,
+only shorter.
 
 ## What is still missing
 

@@ -23,6 +23,8 @@ of a file it may be the name of a singer the voices learnt from, and in a piece 
   amount   how much counts of all this, which was measured
   by hand  the same turned by hand, on top of what was measured. Without a recording a file may have nothing else:
            {"by hand": {"ring": 4, "fundamental": 6, "formants": -3, "vowels": {"a": {"ring": 2}}}}
+           chest is how heavily the voice sings, in steps: 1 is as much heavier as trained singers go from one way of
+           singing to the next, -1 as much lighter. It moves the fundamental, with all that goes with it in them.
            formants moves all of them, in %; low formants those below 1 kHz (higher is a more open vowel), high
            formants those above (lower is darker); s, in %, how much higher all hisses lie; hiss, dB more of them
 
@@ -53,6 +55,7 @@ SLOPE = np.clip(np.log2(POINTS / 800), -2, np.log2(10))  # octaves over 800 Hz, 
 RING = np.interp(AT, np.log2([1900, 2400, 3600, 4600]), [0, 1, 1, 0])
 HOLD = 100  # frames of a vowel at which what is heard of it counts half
 FEW = 3  # hisses that tell as much of a singer as all singers together
+AIR = 5.0  # dB of breath over what is usual; of the sixty singers in cards.npz one has more
 NUMBERS = ("brightness", "ring", "fundamental", "eq")
 BANDS = tuple(f"{p:g}" for p in POINTS)  # as an eq names them
 IFS = ("higher", "louder")
@@ -91,6 +94,17 @@ def told(usual: dict, vowels: dict, ifs: dict, heard: Reach, ph: np.ndarray, h: 
     return eq, first
 
 
+def chest(h: np.ndarray) -> np.ndarray:
+    """(T, POINTS + 1) dB, the last of the first overtone: what a voice gets that sings one step heavier at heights h.
+    A pulse of the vocal folds that closes harder (Fant's Rd) does about the same up to 1.6 kHz. Above 3 kHz it would
+    give 0.5 to 1.1 dB for every dB that the first overtone loses, and singers get 0.4 at most."""
+    d = timbre.trained()["chest"]
+    there = [_height(k) for k in d["notes"]]
+    y = np.column_stack([np.interp(h, there, v) for v in np.transpose(d["way"])])
+    y[:, -1] = timbre.beyond(y, h)
+    return y
+
+
 @dataclass
 class Colour:
     name: str = ""
@@ -105,7 +119,7 @@ class Colour:
     tone: str | dict | float | None = None  # see tone.py
 
     KEYS = ("name", "about", "amount", "usual", "vowels", "if", *HISS, "heard", "by hand", "tone")
-    DIALS = (*NUMBERS, "vowels", "if", "breath", "formants", "low formants", "high formants", "s", "hiss")
+    DIALS = (*NUMBERS, "vowels", "if", "chest", "breath", "formants", "low formants", "high formants", "s", "hiss")
 
     @property
     def measured(self) -> bool:
@@ -372,6 +386,16 @@ def of_example(e: Example) -> Seen:
     return timbre.seen(*frames_of(e))
 
 
+def believed(c: Colour) -> Colour:
+    """A card that was read from a recording, with no more breath than AIR. What never stops there Example.quiet leaves
+    out. But in voices that had been separated from an orchestra, where the noise comes and goes with the voice, 10 to
+    18 dB were read."""
+    if (much := c.usual.get("breath", 0.0)) <= AIR:
+        return c
+    print(f"{much:.0f} dB more breath than usual was heard. More than {AIR:g} is taken for the recording's noise")
+    return replace(c, usual=c.usual | dict(breath=AIR))
+
+
 def listened(file: Path, lang: str = "", device: str = "cpu") -> Example:
     """What vox.example hears in a recording. Its words may lie beside it, .txt."""
     from . import example
@@ -403,15 +427,15 @@ def main() -> None:
     seen, sung = [], 0.0
     for f in o.recordings:
         e = listened(f, o.lang, o.device)
-        x = of_example(e)
+        x = of_example(e.quiet())
         seen.append(x)
         sung += e.n / FPS
         print(f"{f.name}: {e.n / FPS:.0f} s, {len(x) / FPS:.0f} s of it on held vowels")
     x = seen[0]
     for y in seen[1:]:
         x = x + y
-    c = read(x, o.name or o.out.stem, f"{len(seen)} recording{'s' * (len(seen) > 1)}, {sung:.0f} s, "
-             f"{len(x) / FPS:.0f} s on held vowels")
+    c = believed(read(x, o.name or o.out.stem, f"{len(seen)} recording{'s' * (len(seen) > 1)}, {sung:.0f} s, "
+                      f"{len(x) / FPS:.0f} s on held vowels"))
     c.save(o.out)
     print(c)
 

@@ -47,6 +47,7 @@ In the tables: **yes** works, **part** some of it, **no** missing.
 | --- | --- | --- | --- |
 | Dynamics, of one part against another too, swells, accents of bar and word | `loud`, `level`, `swell`, `phrases` in a take | yes | part: of single notes, `vox.take` |
 | How a held note grows and gives way, and how much of that lies above its level | `school`: swell, over, crest, wane; `swell` in `notes` or a take | yes | yes, `vox.manner` |
+| Runs bound or note by note | `detach`, dB between two notes of a run | yes | no |
 | How a note begins and ends, how much of its length sounds | `attack`, `release`, `end` | part | yes |
 | How much louder with height | `climb`, dB a semitone on top of the singer's own; in habits `climb`, all of it | yes | yes, `vox/like_manner.py` |
 | What loudness and height do to the timbre | `if` in a colour, `louder` and `higher` | yes | yes, `vox.colour` |
@@ -57,7 +58,8 @@ In the tables: **yes** works, **part** some of it, **no** missing.
 | --- | --- | --- | --- |
 | Whose voice: vowels, treble, ring, fundamental, breath, s | `voice`; `colour`: a singer, several, a card, or its numbers one by one; [COLOUR.md](COLOUR.md) | yes | yes, `vox.colour` |
 | Whose way of singing: vibrato, slides, swells, breath, how near the notes, how loud, how high, in fourteen numbers | `manner`: a singer, or the numbers one by one, `{"like": "IT-Bass-1", "vibrato width": 60}`; what is left out the performer decides | part: the published `perf2` takes only a singer's name; one that takes numbers has to be trained, and goes a part of the way ([TRAINING.md](TRAINING.md#a-performer-that-is-told-a-manner)) | yes, `vox.traits` |
-| Where the timbre is to arrive, by kind of voice and height | `tone` in a colour: `opera`, `early`, `choir`, or its three numbers at some notes; a `school` brings its own | yes | yes, `vox.tone` |
+| Where the timbre is to arrive, by kind of voice and height | `tone` in a colour: `opera`, `early`, `choir`, so far the same trained singers, or three numbers at some notes; a `school` in the `style` of a piece brings its own, a `school` for a stretch or a single note does not | yes | yes, `vox.tone` |
+| How heavily the voice sings, from falsetto towards a full chest voice | `chest` in a colour, in steps | yes | part: `fundamental` of `vox.tone` |
 | Size of the body | `body`; `formants` in a colour, below and above 1 kHz apart | yes | part |
 | Chest, mix, head, falsetto, breathy, pressed | `tech` | yes | no |
 | Accent, variant of a language | `accent`; `say`: one sound for another or towards it, any vowel of IPA, for the piece, a part, a stretch or a note | part | part |
@@ -65,6 +67,7 @@ In the tables: **yes** works, **part** some of it, **no** missing.
 | Mute endings | `"mute"` in `notes` | yes | part |
 | How plain the consonants are | `diction` | yes | part |
 | How much longer they are before a syllable that carries its word | `firm` | yes | no |
+| The words of a quick aria declaimed | `way`: `"declaimed"`, or its dials one by one: `closed`, long consonants at the end of a syllable; `stay`, last syllables that keep their voice; `detach`, `accents`; [DECLAIM.md](DECLAIM.md#declaimed) | yes | no |
 | Breaths: where, how loud, how long | `breaths`, `ease`; `breath` in a take | yes | part: how often, `vox/like_breath.py` |
 | Who of a choir trills, and how alike | `who`, `others`, `alike` in `ornaments` | yes | no |
 | A choir: how many, how alike, how far from one another in pitch and time | `voices`; `spread`, metres; `apart`, cents; `loose`, milliseconds; without a word 18 and 30 | yes | no |
@@ -82,7 +85,7 @@ for all of them. More cannot be set here: not the strings, the bow, the temperam
 | First reflections, how much they scatter, what the room adds | `scatter`, `early`, `late`, `delay`, `wet` | yes | no |
 | Place of every singer and player, how far, which way they face | `at`, `spread`, `turned`, `far` | yes | no |
 | Microphones: which pair, where; one more close to every singer | `pair`, `ears`, `spot` | yes | no |
-| How far the voice stands above the players | `band_gain`: a number for the whole piece, or as heard in certain bars | yes | yes, `vox/like_balance.py` |
+| How far the voice stands above the players | `band_gain`, as heard in the hall, in certain bars or the whole piece; unasked 6.5 dB, the middle of four baroque recordings, which have 5 to 12 | yes | yes, `vox/like_balance.py` |
 | Compression, equaliser | `ride` | part | no |
 | Disc, tape, film, telephone: where bass and treble end, noise, crackle, hum, swish at the speed of the disc, distortion | `python -m vox.wear`: a kind, or any field of its `Medium` | yes | `vox/like_medium.py`: noise within 1.4 dB, end of the treble 16 %, overtones 37 %, clicks a factor of 1.4 up to a hundred a second, hum 1 dB, swish 0.6 dB; [OLD.md](OLD.md) |
 | Unsteady speed | `wow`, `drift` | yes | no: a singer's own pitch hides it |

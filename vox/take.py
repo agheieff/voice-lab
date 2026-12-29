@@ -736,18 +736,19 @@ def _sung(row: list[Link], n: int) -> np.ndarray:
 # ---- time ----------------------------------------------------------------------------------------------------------
 
 def sounds(n: Link) -> str:
-    """k=62+28 a r=55: closure and opening in milliseconds; the vowel takes what is left."""
-    def side(part: list[tuple[str, float]]) -> list[str]:
+    """k=62+28 a r=55: closure and opening in milliseconds; the vowel takes what is left. lː is a double one."""
+    def side(part: list[tuple[str, float]], twice: set[str]) -> list[str]:
         out: list[str] = []
         for p, d in part:
             ms = str(round(1000 * d))
-            if out and out[-1].startswith(p + "|="):  # its closure
-                out[-1] = f"{p}={out[-1].split('=')[1]}+{ms}"
+            if out and out[-1].split("=")[0].rstrip("ː") == p + "|":  # its closure
+                out[-1] = out[-1].replace("|", "") + f"+{ms}"
             else:
-                out.append(f"{p}={ms}")
+                out.append(f"{p}{'ː' * (p in twice)}={ms}")
         return out
 
-    return " ".join([*side(n.onset), n.ph, *side(n.tail)])
+    return " ".join([*side(n.onset, {n.onset[0][0]} if n.double and n.onset else set()), n.ph,
+                     *side(n.tail, {p for p, c in n.closes.items() if c == 2})])
 
 
 def spell(text: str) -> tuple[list[tuple[str, list[float]]], int]:
@@ -756,11 +757,20 @@ def spell(text: str) -> tuple[list[tuple[str, list[float]]], int]:
     out = []
     for w in text.split():
         p, _, ms = w.partition("=")
-        p = phones._nfc(p)
+        p = phones._nfc(p).replace("ː", "")
         if p.rstrip("|") not in phones.ID or p in chain.REST:
             raise ValueError(f"{text!r}: no sound {p!r}; vox/phones.py has the list")
         out.append((p, [float(x) / 1000 for x in ms.split("+")] if ms else []))
     return out, _core([p for p, _ in out])
+
+
+def _syllable(text: str) -> tuple[list[str], list[str]]:
+    """Its sounds as a score has them: a double one at its end is there twice, and one at its beginning belongs to the
+    end of the syllable before too, which is what comes second."""
+    said, core = spell(text)
+    twice = ["ː" in w.partition("=")[0] for w in text.split()]
+    return ([p for k, (p, _) in enumerate(said) for _ in range(1 + (twice[k] and k > core))],
+            [said[0][0]] if twice[0] and core else [])
 
 
 def respell(song: Song, take: Take | None, usual: dict | None = None) -> Song:
@@ -774,7 +784,9 @@ def respell(song: Song, take: Take | None, usual: dict | None = None) -> Song:
     for y in song.syllables:
         k += 1
         if text := take.wish(k).get("sounds"):
-            ph = [p for p, _ in spell(text)[0]]
+            ph, before = _syllable(text)
+            if before and out and out[-1].ph[-1:] != before:
+                out[-1] = replace(out[-1], ph=[*out[-1].ph, *before])
             y = replace(y, ph=ph) if ph != y.ph and phones.states(ph) != phones.states(y.ph) else y
         out.append(y)
         k += len(y.notes) - 1
@@ -831,7 +843,10 @@ def song(take: Take) -> Song:
                 out[-1].end = at
             if "word" in w or not words or not named:
                 words.append(w.get("word", ""))
-            out.append(Syllable([p for p, _ in spell(w["sounds"])[0]], len(words) - 1, [(at, midi(w["note"]))], -1.0))
+            ph, before = _syllable(w["sounds"])
+            if before and out:
+                out[-1].ph += before
+            out.append(Syllable(ph, len(words) - 1, [(at, midi(w["note"]))], -1.0))
         elif not out:
             raise ValueError("the first note has no sounds")
         else:

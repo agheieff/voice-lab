@@ -174,3 +174,21 @@ def test_a_syllable_that_carries_its_word_is_louder():
     la, li, ber, ta, a, mo, re = declaim.accents(s, 4.0)
     assert ta - ber == mo - re == 4 and la == li == a == -2
     assert not declaim.accents(s, 0.0).any() and declaim.accents(s, 4.0, {"amore": 3})[-1] == 2
+
+
+def test_a_singer_who_is_hardly_free_is_not_late_after_many_notes():
+    """Notes were kept apart by a tenth of a millisecond each, one after the other: the 600th came 60 ms late."""
+    s = score.build([dict(q=k / 4, dur=0.25, midi=60 + k % 5) | (dict(lyric="a") if not k else {}) for k in range(600)],
+                    "it", score.Clock([(0, 120)]))
+    was, now = (np.array([t for t, _ in x.syllables[0].notes]) for x in (s, rubato.free(s, 1e-6)))
+    assert np.abs(now - was).max() < 1e-3
+
+
+def test_a_way_of_singing_sets_what_is_not_said_by_hand():
+    st = sing.Style(way="declaimed", detach=2.0)
+    assert (st.closed, st.detach, st.stay) == (1.0, 2.0, 1.0) and st.accents > 0
+    st = sing.Style()
+    assert (st.closed, st.detach, st.stay, st.accents) == (0, 0, 0, 0)
+    assert sing.replace(sing.Style(way="declaimed"), seed=3).closed == 1
+    with pytest.raises(ValueError, match="there is declaimed"):
+        sing.Style(way="shouted")

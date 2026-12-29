@@ -3,6 +3,7 @@ import json
 import xml.etree.ElementTree as ET
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -129,7 +130,7 @@ def test_a_piece_is_sung_as_the_sample_says(tmp_path: Path) -> None:
     assert habit.way[1 + manner.FACTS.index("higher"), manner.AT["level"][0]] == 30
     assert low == choir and p.style(low, 0).colour is None  # one singer is not a choir
     with_error = sampled(tmp_path, dict(singers=ROW), balance={"voice over players": [18.0, 6.0]})
-    assert with_error.want["band_gain"] == {"is": 12.0}  # half as sure as usual is half believed
+    assert with_error.want["band_gain"] == {"is": 12.2}  # half as sure as usual is half believed
     by_hand = sampled(tmp_path, dict(singers=ROW), balance={"voice over players": 18}, manner={"level by height": 1.5})
     assert by_hand.want["band_gain"] == {"is": 18.0} and by_hand.style(by_hand.want["singers"][0], 0).climb == 1
 
@@ -209,10 +210,10 @@ def test_the_card_is_that_of_the_voice_without_its_hall(monkeypatch: pytest.Monk
         size=(n, len(own))), one, one, np.arange(n) // 300, np.zeros((0, 3)))
     hall = like_room.says(like.fill(like_room.USUAL, how, like_room.DIFFER, like_room.NUMBERS))["hall"]
     wet = replace(dry, d=dry.d + like_room.tone(hall))
-    monkeypatch.setattr(like.Case, "listen", lambda *a: "heard")
+    monkeypatch.setattr(like.Case, "listen", lambda *a: SimpleNamespace(quiet=lambda: "without its noise"))
     monkeypatch.setattr(like.Case, "sound", lambda c, a, b, which: None if which == "rest" else np.zeros((2, 9)))
     monkeypatch.setattr(like_room, "numbers", lambda x: how)
-    monkeypatch.setattr(colour, "of_example", lambda e: wet)
+    monkeypatch.setattr(colour, "of_example", lambda e: {"without its noise": wet}[e])
     got = like_colour.card(like.Case("a", "a", "", "", dict(clock=[[0, 0], [1, 1]], bars=[])), 0, 40)
     assert got.amount == 1 and np.abs(like_room.tone(hall)).max() > 2
     assert colour.curve(got.usual) == pytest.approx(colour.curve(colour.read(dry).usual), abs=0.15)
@@ -295,6 +296,17 @@ def test_the_players_stand_below_the_voice_as_in_the_sample(tmp_path: Path) -> N
     assert heard(p, 8.9, 16.9) == pytest.approx(9, abs=0.3)
     p.want["band_gain"] = {"is": 9.0, "quarters": [0, 8]}
     assert heard(p, 0.9, 8.9) == pytest.approx(9, abs=0.3)
+    del p.want["band_gain"]  # unasked as far as in recordings, whatever the hall does to them
+    for hall in ("chamber", "church"):
+        p.want["hall"] = hall
+        assert heard(p, 0.9, 16.9) == pytest.approx(like_balance.USUAL["voice over players"], abs=0.3)
+    apart = np.arange(18 * SR) < 5 * SR  # they never sound together: nothing to balance, unless it was asked for
+    sf.write(p.dir / "stems/High-1.wav", voice * apart, SR, subtype="FLOAT")
+    sf.write(p.dir / "band.wav", 0.01 * noise(1800) * np.roll(apart, 12 * SR), SR, subtype="FLOAT")
+    stage.mix(p)
+    p.want["band_gain"] = {"is": 9.0}
+    with pytest.raises(ValueError, match="nobody sings there"):
+        stage.mix(p)
 
 
 def test_the_players_are_tuned_by_cents(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

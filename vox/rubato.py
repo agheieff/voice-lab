@@ -118,7 +118,8 @@ def free(song: Song, amount: float, seed: int = 0, voice: dict | None = None, wo
         off = _given_back(d, amount * w * np.minimum(d, 1.2) + lean, h["back"]) - asked
         off += lived + late * np.exp(-(t - t[0]) / max(h["settle"], 0.05))
         off = asked + limit * np.tanh(off / limit) + amount * h["behind"] / 1000
-        moved = np.maximum.accumulate(t + off + np.arange(len(t)) * 1e-4)
+        step = np.arange(len(t)) * 1e-4  # no two notes at once
+        moved = np.maximum.accumulate(t + off - step) + step
         k = 0
         for a, y in enumerate(part):
             m = len(y.notes)

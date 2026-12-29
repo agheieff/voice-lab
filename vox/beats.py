@@ -301,7 +301,8 @@ def clock(notes: np.ndarray, end: float, x: np.ndarray, tune: float | None = Non
         frame = np.interp((np.arange(n) + 0.5) * CELL, np.append(q, end), np.append(at, last * FPS))
         trace |= dict(alike=np.einsum("ij,ij->i", want, harmony[np.clip(frame.astype(int), 0, m - 1)]), stages=stages)
     out = np.stack([np.append(q, end), np.append(second, last), np.append(sure, 0)], 1)
-    out[:, 1] = np.maximum.accumulate(out[:, 1] + np.arange(len(out)) * 1e-4)
+    step = np.arange(len(out)) * 1e-4  # no two places at once; whatever is in order already stays where it was found
+    out[:, 1] = np.maximum.accumulate(out[:, 1] - step) + step
     return out
 
 

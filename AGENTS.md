@@ -24,7 +24,7 @@ data and the commands behind the models. [MODELS.md](MODELS.md): whose work is i
 | `vox/words.py`, `phones.py` | spelling to sounds; the inventory of sounds, one for all languages |
 | `vox/score.py` | notes, words, tempo, dynamics, breaths, from MusicXML; the clock |
 | `vox/tempo.py`, `tempo_score.py`, `phrases.py`, `tempo_hand.py` | when every beat comes: habits, what of a score they look at, and what is said by hand; [TEMPO.md](TEMPO.md) |
-| `vox/declaim.py`, `stress.py` | what the words do to the time of a syllable, and the clock of a recitative; which syllable carries a word, for the clock and for the performer; [DECLAIM.md](DECLAIM.md) |
+| `vox/declaim.py`, `stress.py` | what the words do to the time of a syllable, the clock of a recitative, and the way a quick aria is declaimed; which syllable carries a word, for the clock and for the performer; [DECLAIM.md](DECLAIM.md) |
 | `vox/tempo_learn.py`, `beats.py`, `tempo_read.py`, `rubato_read.py` | the same from recordings: the clock of one, a performer's habits, a singer's against the beat |
 | `vox/tempi/` | the habits of six recordings, and an average |
 | `vox/rubato.py`, `plan.py` | how the voice moves against the beat; `sway`, the plain dial without a file; what tempo a score suggests |
@@ -42,8 +42,8 @@ data and the commands behind the models. [MODELS.md](MODELS.md): whose work is i
 | `vox/manner.py`, `habits.json`, `general.py` | a singer's habits: read, changed, applied; what singers in general and the performer do, for what a short recording leaves open; how the singers' half of that was read |
 | `vox/like.py`, `like_*.py`, `second.py` | what a sample says, section by section, and a piece sung with it; what of it is worth reading; [SECOND.md](SECOND.md) |
 | `vox/colour.py`, `colour.json`, `cards.npz`, `timbre.py` | whose voice it is, as a card ([COLOUR.md](COLOUR.md)): the file and its dials; what singers in general do; one card of each of the sixty; how a recording is measured against them |
-| `vox/tone.py`, `tones.json`, `tone_read.py` | where a voice is to arrive whoever sings, in three numbers by height; those of three schools; how they were read from the singers of VocalSet |
-| `vox/tint.py`, `hue.py` | a card laid over what a voice has painted; a card told to a voice, and how a voice learns to go by it |
+| `vox/tone.py`, `trained.json`, `tone_read.py` | where a voice is to arrive whoever sings, held against trained singers or in three numbers by height; what these singers do, and what changes when they sing heavier; how that was read from VocalSet and GTSinger |
+| `vox/tint.py`, `hue.py` | a card laid over the sound of a voice; a card told to a voice, and how a voice learns to go by it |
 | `vox/adopt.py` | learn a singer from minutes of recordings |
 | `vox/ear.py` | hears which sound is sung; makes the labels, and reads recordings |
 | `vox/fetch.py`, `pack.py`, `data.py`, `train_voice.py`, `muon.py` | data and training; `align.py` is the recogniser before `ear.py`, only needed for VocalSet |
@@ -119,10 +119,19 @@ was heard, and by whom.
   1.5. For a language a singer never sang, a mix of the two as voice, with `fit` 1, was as plain in the one song where
   it was tried: rank 38, with the accent 36, the singer alone 26.
 - **Singers come out alike.** With `fit` 1 instead of 0, eight of them stood 1.8 instead of 0.9 dB apart in the mean
-  colour of their vowels, and each stayed as near to its own recordings (2.6 and 2.5 dB). The default is 0.
+  colour of their vowels, and each stayed as near to its own recordings (2.6 and 2.5 dB). The default is 0, and 1 for a
+  voice that has a recording and no name (`render.lent`), which comes out near nobody in particular without it.
+- **Whoever goes further from nobody takes the noise along.** With `fit` 1 the rests after an old disc were 5 to 9 dB
+  louder, after a recording in a room 3 to 5. So `Singer.sound` does not press where nobody sings. The hiss of a
+  recording is also easily read as breath: 5 dB too much in a room, 14 off a disc. A card leaves out what never stops
+  (`Example.quiet`) and does not believe more than 5 dB (`colour.believed`).
 - **A card brings what its singer has, and what is missing.** `VS-f2` has less ring than almost all of the sixty
   singers, and by that card every soprano lost theirs. Look at the numbers of a singer (`python -m vox.tone VS-f2`)
   before lending them to a choir.
+- **Exercises are not songs.** In the forte exercises of VocalSet women have 4 to 8 dB more of the first overtone than
+  the same women in songs, and a voice that was brought there was lighter than they are in songs.
+- **The vocoder takes back part of what is changed before it.** Of 6 dB less of the first overtone below C4 it left 4.7.
+  What has to arrive is laid over the sound (`tint.sifted`).
 - **A name says little.** In the singers' own songs, a program that recognises speakers took `voice2` for the right one
   of 46 in 97 of 100 pieces when it was told the name, and in 93 when it was told nobody's: words and curves betray who
   sang. Told the name in songs that others had sung, it was taken for that singer in 12. So try a copy on somebody
@@ -213,6 +222,14 @@ They are those of the published models. Most of them we work on ourselves; what 
 8. **Singing that the labels call silence.** `vox.ear` took held vowels of some high or bright voices for rests: 21 % of
    all frames in the Korean set, 12 % of `RU-Alto-1`, 11 % of `JA-Tenor-1`, 4 % of `DE-Soprano-1`, 64 % of
    `M4-Soprano-3`. The voice, the performer, the timing and the published `ear` itself learnt from about four fifths of
-   these. It may be a part of 4 and 5; that is a guess.
+   these. It may be a part of 4 and 5; that is a guess. Labels that are made now have little of it left
+   ([TRAINING.md](TRAINING.md#what-the-labels-are)); a recording that somebody brings is still read with this fault,
+   until the ear has learnt anew.
+9. **A loud voice** is missing. To `voice2` loudness is a matter of volume: told 20 dB more, it has between 1 dB less
+   and 3 dB more from 2 to 4 kHz against what lies below 1 kHz, where singers have 8 to 10 dB more when they get only 7
+   to 9 dB louder ([COLOUR.md](COLOUR.md#heavy-and-light)).
+10. **Long quick runs on one vowel** can drift into another vowel. Of sixteen runs of 24 and 48 sixteenths on an a,
+    eight by `IT-Bass-1` and eight by `IT-Soprano-1`, eleven had a third in which `vox.ear` heard an a less than half of
+    the time: three of the bass and all of the soprano.
 
 Sing with nobody's voice who has not agreed to it.

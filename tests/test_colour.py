@@ -5,6 +5,7 @@ import sys
 from collections.abc import Callable
 from functools import cache
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -12,8 +13,8 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from vox import colour, phones, sing, timbre, tint, tone  # noqa: E402
-from vox.audio import BANDS, HOP, SR, loudness, mel  # noqa: E402
+from vox import colour, example, like_colour, phones, sing, timbre, tint, tone  # noqa: E402
+from vox.audio import BANDS, FPS, HOP, SR, loudness, mel  # noqa: E402
 from vox.colour import Colour, asked  # noqa: E402
 from vox.stage import Piece  # noqa: E402
 
@@ -142,6 +143,42 @@ def test_formants_move_and_overtones_stay() -> None:
     assert np.ptp(up[BANDS > 2200]) < 0.2 < np.ptp(up[BANDS < 1000])  # those above 1 kHz have a dial of their own
 
 
+def test_a_step_of_chest_is_as_far_as_singers_go() -> None:
+    m, f = sung()
+    held, note = timbre.held(f, len(m)), np.round(60 + 12 * timbre.height(f["f0"]))
+    d = timbre.trained()["chest"]
+    for steps in (1, 2, -1):
+        y = m + tint.gain(hand(chest=steps), m, f) / 8.686
+        got = (timbre.first(y, f["f0"]) - timbre.first(m, f["f0"]))[held]
+        for n in (50, 57, 62):
+            want = steps * np.interp(n / 12 - 5, [colour._height(k) for k in d["notes"]], np.array(d["way"])[:, -1])
+            assert got[note[held] == n].mean() == pytest.approx(want, abs=0.5)
+        assert np.abs(timbre.level(y) - timbre.level(m))[held].mean() < 0.3
+
+
+def test_a_step_of_chest_comes_on_top_of_a_school() -> None:
+    m, f = sung()
+    q = timbre.held(f, len(m))
+    plain, more = (sing.Singer.over(torch.from_numpy(m)[None], f, sing.Style(colour=dict(tone="opera", **d)))
+                   for d in ({}, dict(chest=1)))
+    alone = tint.gain(hand(chest=1), m + plain / 8.686, f)
+    assert np.abs(more - plain - alone)[q].max() < 1e-6 and np.abs(alone[q]).max() > 2
+
+
+def test_what_is_laid_over_a_picture_is_in_the_sound() -> None:
+    """And nothing where nothing is laid."""
+    rng = np.random.default_rng(1)
+    y = np.convolve(rng.normal(size=200 * HOP), [1, 0.9], "same").astype(np.float32) * 0.1
+    more = np.zeros((200, len(BANDS)))
+    more[60:140] = 8 * np.sin(np.arange(len(BANDS)) / 12)
+    z = tint.sifted(y, more)
+    assert z.dtype == y.dtype and len(z) == len(y)
+    assert np.abs(z[:55 * HOP] - y[:55 * HOP]).max() < 1e-6 and np.abs(z[145 * HOP:] - y[145 * HOP:]).max() < 1e-6
+    was, now = (np.exp(2 * mel(torch.from_numpy(v)[None])[0].numpy()[70:130]).mean(0) for v in (y, z))
+    assert np.abs(10 * np.log10(now / was) - more[100]).max() < 0.5
+    assert np.array_equal(tint.sifted(y, np.zeros_like(more)).round(6), y.round(6))
+
+
 def test_a_vowel_stays_as_loud_as_it_was() -> None:
     m, f = sung()
     held = timbre.held(f, len(m))
@@ -164,7 +201,7 @@ def test_one_vowel_alone() -> None:
     d = np.abs(tint.gain(hand(vowels=dict(a=dict(ring=6))), m, f)).max(1)
     here = f["ph"] == phones.ID["a"]
     inside = np.minimum(f["since"], f["until"]) > tint.SOFT
-    assert d[here & inside].min() > 3 and d[~here & inside].max() == 0
+    assert d[here & inside].min() > 3 and d[~here & inside].max() < 1e-4
 
 
 def test_a_part_gets_what_the_whole_got() -> None:
@@ -189,6 +226,43 @@ def test_more_breath_in_the_vowels_alone_and_never_more_than_voice() -> None:
     more = tint.breathe(hand(breath=6), f) - f["noise"]
     assert not more[:300].any() and more[300:] == pytest.approx(6, abs=1e-4)
     assert (tint.breathe(hand(breath=60), f) <= f["loud"]).all()
+
+
+def recorded(always: float = -90, along: float = -90) -> example.Example:
+    """Somebody who sings and then is silent, as vox.example hears it: with noise that never stops, so many dB, and with
+    noise that comes and goes with the voice, so many dB beside it."""
+    (m, f), rest = sung(), 2 * LONG
+    n, ph = len(m) + rest, f["ph"][::LONG]
+    noise = [10 ** (np.r_[x, np.full(rest, -90.0)] / 10) for x in (f["noise"], f["loud"] + along)]
+    none = dict.fromkeys(("word", "pitch", "kind", "notedur", "tech", "guess", "bad", "clear"), [0] * (len(ph) + 1))
+    clip = none | dict(id="recording", ph=[*(phones.SYMBOLS[k] for k in ph), phones.SIL], n=n, lang="it",
+                       t0=[k * LONG / FPS for k in range(len(ph) + 1)])
+    still = np.zeros(rest)
+    return example.Example(np.zeros(1), 1.0, clip, np.r_[f["f0"], still], np.r_[f["voiced"], still], np.r_[
+        f["loud"], still - 90], 10 * np.log10(sum(noise) + 10 ** (always / 10)), np.r_[m, np.full((rest, 128), -11.5)],
+        "it", 0.0)
+
+
+def by_colour(e: example.Example, monkeypatch, folder: Path) -> Colour:
+    monkeypatch.setattr(colour, "listened", lambda *_: e)
+    monkeypatch.setattr("sys.argv", ["colour", str(folder / "anna.json"), "aria.wav"])
+    colour.main()
+    return Colour.load(folder / "anna.json")
+
+
+def by_like(e: example.Example, *_) -> Colour:
+    case = SimpleNamespace(listen=lambda a, b: e, sound=lambda *_: None, who="anna", name="aria")
+    return like_colour.card(case, 0, 9)
+
+
+@pytest.mark.parametrize("read", [by_colour, by_like])
+def test_the_noise_of_a_recording_is_not_the_singers_breath(read, monkeypatch, tmp_path, capsys) -> None:
+    clean, steady, along = (read(recorded(**d), monkeypatch, tmp_path) for d in (
+        {}, dict(always=recorded().noise[:LONG].mean() + 6), dict(along=-3)))
+    assert steady.usual["breath"] == pytest.approx(clean.usual["breath"], abs=1.5)
+    assert clean.usual["breath"] < 4 and along.usual["breath"] == colour.AIR
+    assert "dB more breath than usual was heard" in capsys.readouterr().out
+    assert clean.usual | dict(breath=0) == steady.usual | dict(breath=0) == along.usual | dict(breath=0)
 
 
 def test_a_hiss_is_moved_and_the_vowels_are_not() -> None:
@@ -318,14 +392,9 @@ def test_ones_own_colour_needs_a_recording() -> None:
     assert not any(colour.is_own(x) for x in ("", "owner.json", "VS-m1", {"ring": 2}))
 
 
-def test_without_a_colour_the_picture_is_what_the_voice_painted(monkeypatch) -> None:
-    for name in ("lay", "breathe", "frames"):
-        monkeypatch.setattr(sing.tint, name, None)  # to call one of them would fail
-    assert sing.Style().colour is None
-    s = object.__new__(sing.Singer)
-    m, f = sung(times=1)
-    s.dev, n = "cpu", len(m)
-    given = {}
+def paints(m: np.ndarray, f: dict) -> tuple[sing.Singer, dict, dict]:
+    """A singer whose voice paints m whatever it is told; f as it wants its frames; and what the vocoder was given."""
+    s, n, given, zero = object.__new__(sing.Singer), len(m), {}, torch.zeros(1, len(m), dtype=torch.long)
 
     class Voice:
         class shape:
@@ -345,13 +414,40 @@ def test_without_a_colour_the_picture_is_what_the_voice_painted(monkeypatch) -> 
             given["m"] = x
             return torch.zeros(1, n * HOP)
 
-    s.voice, s.voc, s.meta = Voice, Voc, dict(singers=[])
+    s.dev, s.voice, s.voc, s.meta = "cpu", Voice, Voc, dict(singers=[])
     b = {k: torch.from_numpy(np.asarray(v))[None] for k, v in f.items()} | dict(
-        lang=torch.zeros(1, n, dtype=torch.long), hum=torch.full((1, n), -99.0), note=torch.ones(1, n),
-        ph_prev=torch.zeros(1, n, dtype=torch.long), ph_next=torch.zeros(1, n, dtype=torch.long),
-        clear=torch.zeros(1, n), tech=torch.zeros(1, n, dtype=torch.long), n_since=torch.zeros(1, n))
+        lang=zero, hum=torch.full((1, n), -99.0), note=torch.ones(1, n), ph_prev=zero, ph_next=zero,
+        clear=torch.zeros(1, n), tech=zero, n_since=torch.zeros(1, n))
+    return s, b, given
+
+
+def test_without_a_colour_the_picture_is_what_the_voice_painted(monkeypatch) -> None:
+    for name in ("gain", "sifted", "breathe", "frames"):
+        monkeypatch.setattr(sing.tint, name, None)  # to call one of them would fail
+    assert sing.Style().colour is None
+    m, f = sung(times=1)
+    s, b, given = paints(m, f)
     _, back = s.sound(b, sing.Style(diction=None))
     assert np.array_equal(given["m"][0].numpy(), m) and np.array_equal(back, m)
+
+
+def test_what_is_sung_again_is_held_against_the_whole(monkeypatch) -> None:
+    """Three notes on one vowel say little of a voice."""
+    m, f = sung(ring=6)
+    a, c = 180, 360
+    s, b, given = paints(m[a:c], {k: v[a:c] for k, v in f.items()})
+    monkeypatch.setattr(tint, "sifted", lambda y, more: given.update(more=more) or y)
+    st = sing.Style(diction=None, colour={"tone": "opera bass"})
+    s.sound(b, st, whole=(m, f))
+    whole = s.over(torch.from_numpy(m)[None], f, st)[a:c]
+    assert np.abs(given["more"] - whole)[20:-20].max() < 0.6
+
+
+def test_the_filter_comes_when_the_picture_does() -> None:
+    more = np.zeros((200, len(BANDS)))
+    more[100:] = 1  # dB, from the beginning of frame 100 on
+    y = tint.sifted(np.ones(200 * HOP), more)
+    assert abs(np.argmax(20 * np.log10(y) > 0.5) - 100 * HOP) < HOP / 10
 
 
 def test_every_voice_of_a_row_may_have_its_own(tmp_path, monkeypatch) -> None:

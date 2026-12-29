@@ -30,7 +30,7 @@ Smaller files lie beside the code, in `vox/`. None holds a recording or a single
 | --- | --- | --- |
 | `cards.npz` | the colour of each of the 60 singers, an average ([COLOUR.md](COLOUR.md)) | GTSinger, VocalSet, M4Singer, by `python -m vox.hue it de fr es en ru ja ko zh vs m4`, copied from `data/models` |
 | `colour.json` | how vowels, breath and hisses are in general | the 40 singers of GTSinger and VocalSet, by `general` of `vox/timbre.py` |
-| `tones.json` | how strong the first overtone, the treble and the singer's formant are, by height, for three schools of singing ([COLOUR.md](COLOUR.md#a-tone)) | nine women and ten men of VocalSet, where they sing out; the women's first overtone from their songs; by `python -m vox.tone_read` |
+| `trained.json` | what trained women, tenors and basses do with every vowel, by height and loudness, and what changes when they sing heavier ([COLOUR.md](COLOUR.md#a-tone)) | 19 singers of VocalSet and four of GTSinger, by `python -m vox.tone_read` |
 | `habits.json` | how notes are sung in general, and by `perf2` | 22 singers of GTSinger and M4Singer, by `vox/general.py` |
 | `inventory.json`, `singers.json` | the sounds of every language; the range of 38 singers and how wide their vibrato gets | GTSinger and M4Singer |
 | `like_room.npz` | five small networks that read a hall out of a recording | singers of GTSinger and VocalSet, voices made here, and players put together from single notes (sources below), all set into halls by `vox/hall.py` |
@@ -57,6 +57,8 @@ before you pass it on.
 | [MFA dictionaries](https://github.com/MontrealCorpusTools/mfa-models), Montreal Corpus Tools | French, German, English, Spanish and Russian words | CC BY 4.0 |
 | [SingMOS-Pro](https://github.com/South-Twilight/SingMOS), Yuxun Tang and others, 2025 | `vox.judge`; not needed to sing | MIT |
 | [Choral Singing Dataset](https://zenodo.org/records/2649950), version 5, Helena Cuesta, Emilia Gómez, Agustín Martorell and Felipe Loáiciga, 2019 | four strangers for the table of [COLOUR.md](COLOUR.md#how-near); no model learnt from it, none of it is included | CC BY-NC 4.0 |
+| [OpenSinger](https://github.com/Multi-Singer/Multi-Singer.github.io), Rongjie Huang and others, 2021 | twelve strangers for the table [after a recording](COLOUR.md#after-a-recording); no published model learnt from it, none of it is included | [CC BY-NC-SA 2.0](https://creativecommons.org/licenses/by-nc-sa/2.0/) |
+| [VCTK 0.92](https://datashare.ed.ac.uk/handle/10283/3443), Junichi Yamagishi, Christophe Veaux and Kirsten MacDonald, 2019, [EARS](https://github.com/facebookresearch/ears_dataset), Julius Richter and others, 2024, and [AISHELL-3](https://www.openslr.org/93/), Yao Shi and others, 2020 | ten speakers for the same section; no published model learnt from them, none of them is included | CC BY 4.0; CC BY-NC 4.0; Apache 2.0 |
 | [Schubert Winterreise Dataset 2.1](https://zenodo.org/records/10839767), Christof Weiß and others, 2024 | when the beats come, for the two `vox/tempi/winterreise-*.json`, and the notes of nine singers, for the German numbers of [DECLAIM.md](DECLAIM.md); none of it is included | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
 | [MazurkaBL](https://github.com/katkost/MazurkaBL), Katerina Kosta, Oscar F. Bandtlow and Elaine Chew, 2018 | when the beats come in mazurkas by 17 pianists, only for the comparison in [TEMPO.md](TEMPO.md#how-good-it-is); none of it is included | [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) |
 | [ssl-singer-identity](https://github.com/SonyCSLParis/ssl-singer-identity), Bernardo Torres and others, 2023, and [WeSpeaker](https://github.com/wenet-e2e/wespeaker), Hongji Wang and others, 2023 | say who sings, for the table of [COLOUR.md](COLOUR.md#how-near); none of it is included | MIT; Apache 2.0 |
@@ -83,7 +85,7 @@ OFL 1.1); neither is included, uv fetches them. `vox/muon.py` follows the optimi
   under the MIT licence of its own authors. Both texts are in [licenses](licenses), with that of the font in
   `film/fonts/`.
 - **Models and sound samples, and what was computed from the sets beside the code** (`cards.npz`, `colour.json`,
-  `tones.json`, `habits.json`, `inventory.json`, `singers.json`, `like_room.npz`, `like_medium.npz`): **[CC BY-NC-SA
+  `trained.json`, `habits.json`, `inventory.json`, `singers.json`, `like_room.npz`, `like_medium.npz`): **[CC BY-NC-SA
   4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).** Name this repository, GTSinger, M4Singer, VocalSet and
   OpenVPI; no commercial use; pass on what you make from them under the same terms. For a commercial version, train on
   other recordings and use another vocoder.

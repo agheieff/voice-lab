@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 import torch
 
-from vox import chain, edit, manner, mend, paths, phones, render, school, sing, stage, take
+from vox import chain, colour, edit, example, manner, mend, paths, phones, render, school, sing, stage, take
 from vox.audio import FPS, HOP
 
 ROWS = [(1, 60, "la"), (1, 62, "ma"), (1, 64, "na"), (1, 62, "ta"), (1, None), (1, 60, "sa"), (1, 62, "la"),
@@ -31,10 +31,12 @@ class Singer(sing.Singer):
     """A vibrato, a swell, and noise that is new every time."""
     sung: list[dict] = []
     air = -1.0  # dB by which the noise of a breath lies over its level
+    hues = 0  # as in a voice that knows singers by their names
 
     def __init__(self, *models: str) -> None:
         self.dev, self.timing, self.tsingers, self.habits = "cpu", Clock(), [], {}
         self.meta, self.models = dict(singers=["IT-Bass-1", "DE-Soprano-1"]), models
+        self.voice = SimpleNamespace(shape=SimpleNamespace(hues=self.hues))
         self.rng = np.random.default_rng(0)
 
     def performance(self, song, rec, st, steps=4, like=None, hand=None):
@@ -51,7 +53,7 @@ class Singer(sing.Singer):
 
     def sound(self, b, st, steps=8, like=None, whole=None):
         n = b["ph"].shape[1]
-        self.sung.append(dict(who=st.voice, like=like, models=self.models))
+        self.sung.append(dict(who=st.voice, like=like, models=self.models, fit=st.fit, colour=st.colour))
         amp = np.repeat(10 ** (b["loud"][0].numpy() / 20), HOP) * (np.repeat(b["loud"][0].numpy(), HOP) > -50)
         return (self.rng.normal(size=n * HOP) * amp).astype(np.float32), np.zeros((n, 128), np.float32)
 
@@ -200,6 +202,79 @@ def test_a_complete_take_with_missing_lines_is_refused(lab) -> None:
         with pytest.raises(SystemExit, match="complete.*note 1 is not in it"):
             lab.run(f"{where} few.json", few=full | dict(notes=[full["notes"][2]]))
     assert not Singer.sung
+
+
+# ---- after a recording ----
+
+@pytest.fixture
+def recording(lab, monkeypatch) -> SimpleNamespace:
+    """a.wav, half a minute, and short.wav, of which nothing is read but a colour; sung with one of them says how it was
+    done: --fit, and how much of whose colour."""
+    quiet, card = object(), colour.Colour("own", usual=dict(ring=5.0), heard=((-1, 0, 1), (-30, -20, -10)))
+    for name in ("a.wav", "short.wav"):
+        Path(name).touch()
+    monkeypatch.setattr(example, "listen", lambda f, *_: SimpleNamespace(
+        quiet=lambda: quiet, seconds=30.0 if f.name == "a.wav" else 19.9))
+    monkeypatch.setattr(colour, "of_example", lambda e: e)
+    monkeypatch.setattr(colour, "read", lambda e, name: {quiet: card}[e])
+
+    def sung(more: str, **files: dict) -> tuple[float, tuple[str, float] | None]:
+        Singer.sung.clear()
+        lab.run(f"song.musicxml out.wav --dry {more}", **files)
+        x, = Singer.sung
+        return x["fit"], x["colour"] and (x["colour"].name, x["colour"].amount)
+
+    return SimpleNamespace(sung=sung, lab=lab)
+
+
+@pytest.mark.parametrize("said, fit, much, line", [
+    ("a.wav", 1, ("own", 1), "after a.wav, 30 s: --fit 1 --colour own"),
+    ("a.wav --fit 0", 0, ("own", 1), "after a.wav, 30 s: --fit 0 --colour own"),
+    ("a.wav --fit 2.5", 2.5, ("own", 1), "after a.wav, 30 s: --fit 2.5 --colour own"),
+    ("a.wav --colour own:0", 1, ("own", 0), "after a.wav, 30 s: --fit 1 --colour own:0"),
+    ("a.wav --fit 0.5 --colour own:0.4", 0.5, ("own", 0.4), "after a.wav, 30 s: --fit 0.5 --colour own:0.4"),
+    ("a.wav --colour anna.json", 1, ("anna", 1), "after a.wav, 30 s: --fit 1 --colour anna.json"),
+    ("a.wav --clean", 1, None, "after a.wav, 30 s: --fit 1"),
+    ("a.wav --clean --colour own", 1, ("own", 1), "after a.wav, 30 s: --fit 1 --colour own"),
+    ("short.wav", 1, None, "after short.wav, 19.9 s: --fit 1, without its colour, which is read from 20 s on"),
+    ("short.wav --colour own", 1, ("own", 1), "after short.wav, 19.9 s: --fit 1 --colour own"),
+    ("a.wav --singer IT-Bass-1", 0, None, None), ("a.wav --singer IT-Bass-1 --fit 1", 1, None, None)])
+def test_a_strangers_voice_goes_further_and_has_the_colour_of_the_recording(recording, capsys, said, fit, much, line
+                                                                            ) -> None:
+    assert recording.sung(f"--like {said}", anna={"name": "anna", "by hand": {"ring": 2}}) == (fit, much)
+    assert [x for x in capsys.readouterr().out.splitlines() if x.startswith("after ")] == ([line] if line else [])
+
+
+def test_a_singer_with_a_name_and_a_voice_that_goes_by_cards_are_sung_as_before(recording, monkeypatch) -> None:
+    assert recording.sung("--singer IT-Bass-1") == recording.sung("") == (0, None)
+    monkeypatch.setattr(Singer, "hues", 9)
+    assert recording.sung("--like a.wav") == (0, None)
+
+
+def test_a_recording_with_too_little_singing_for_a_colour_does_without(recording, monkeypatch, capsys) -> None:
+    def short(*_) -> None:
+        raise ValueError("too little is sung")
+    monkeypatch.setattr(colour, "read", short)
+    assert recording.sung("--like a.wav") == (1, None)
+    assert "--fit 1, without its colour: too little is sung" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="too little is sung"):  # who asks for it has to know
+        recording.sung("--like a.wav --colour own")
+
+
+@pytest.mark.parametrize("said", ["", "--colour own:0.5", '--colour {"like":"own","ring":2}'])
+def test_not_all_that_rustles_in_a_recording_is_breath(recording, monkeypatch, said) -> None:
+    for heard, want in ((18.0, 5.0), (3.0, 3.0), (-4.0, -4.0)):
+        card = colour.Colour("own", usual=dict(ring=5.0, breath=heard), heard=((-1, 0, 1), (-30, -20, -10)))
+        monkeypatch.setattr(colour, "read", lambda *_, card=card: card)
+        recording.sung(f"--like a.wav {said}")
+        assert [x["colour"].usual for x in Singer.sung] == [dict(ring=5.0, breath=want)]
+
+
+def test_what_was_kept_keeps_its_way(recording) -> None:
+    for said, how in (("", (1, 1)), ("--fit 0 --colour own:0", (0, 0))):
+        recording.lab.kept(f"--like a.wav {said}")
+        recording.lab.run("two.wav --after song.npz --take wish.json", wish=note(3, vibrato=80))
+        assert [(x["fit"], x["colour"].amount) for x in Singer.sung] == [how]
 
 
 # ---- how a note may be written ----

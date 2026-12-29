@@ -398,6 +398,17 @@ def test_beats_are_found_in_a_recording() -> None:
     assert np.median(np.abs(off)) < 0.012 and np.quantile(np.abs(off), 0.9) < 0.04
 
 
+def test_the_clock_of_a_long_recording_does_not_drift() -> None:
+    """Rows were kept apart by a tenth of a millisecond each, one after the other: 60 ms here, 0.14 s in an aria."""
+    p = line(75, tune=(60, 64, 67, 72, 65, 69), dur=0.5)
+    when = score.Clock([(0, 150)], 0.7)
+    x = struck([(n["q"], n["dur"], n["midi"]) for n in p.notes], when, p.end)
+    rows = beats.clock([(n["q"], n["dur"], n["midi"], 1.0) for n in p.notes], p.end, x, tune=0.0)
+    off = np.array([s - when(q) for q, s, _ in rows[:-1]])
+    assert len(off) == 600 and abs(np.median(off[-200:]) - np.median(off[:200])) < 0.004
+    assert (np.diff(rows[:, 1]) > 0).all()
+
+
 def test_all_notes_of_a_score_are_read_as_they_sound() -> None:
     rows, end = tempo_learn.sounding(FAURE)
     assert end == 144 and set(rows[:, 3]) == {tempo_learn.SUNG, 1.0}

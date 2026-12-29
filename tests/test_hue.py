@@ -522,6 +522,9 @@ def test_from_one_card_to_another() -> None:
     a, b = (palette().card(k) for k in (0, 1))
     assert np.allclose(a.towards(b, 1).way, b.way) and np.allclose(a.towards(b, 0).facts, a.facts)
     assert np.allclose(a.towards(b, 1.5).way - a.way, 1.5 * (b.way - a.way), atol=1e-4)
+    by_hand = b.turned(dict(chest=2, formants=6))
+    beyond = hue.anybody().towards(by_hand, 1.5)
+    assert beyond.chest == 3 and np.array_equal(beyond.move, by_hand.move)  # what is turned by hand goes with it
     both = palette().mixed(dict(a=1, b=3))
     assert np.allclose(both.way, 0.25 * a.way + 0.75 * b.way, atol=1e-4)
     with pytest.raises(ValueError, match="no card of c"):
@@ -538,17 +541,16 @@ def test_such_a_voice_is_told_the_singers_own_card_or_another(monkeypatch: pytes
 
     def paint(b: dict, **_: object) -> torch.Tensor:
         given.clear()
-        given.update(b)
+        given.update(b, over=0 * m)
         return torch.from_numpy(m)[None]
 
-    class Voc:
-        @staticmethod
-        def long(x: torch.Tensor, f0: torch.Tensor) -> torch.Tensor:
-            given["m"] = x
-            return torch.zeros(1, n * HOP)
+    def sifted(y: np.ndarray, more: np.ndarray) -> np.ndarray:
+        given["over"] = more
+        return y
 
     monkeypatch.setattr(s.voice, "paint", paint)
-    s.voc = Voc
+    monkeypatch.setattr(tint, "sifted", sifted)
+    s.voc = SimpleNamespace(long=lambda x, f0: torch.zeros(1, n * HOP))
     zero = torch.zeros(1, n, dtype=torch.long)
     b = {k: torch.from_numpy(np.asarray(v))[None] for k, v in f.items()} | dict(
         lang=zero, hum=torch.full((1, n), -99.0), note=torch.ones(1, n), ph_prev=zero, ph_next=zero,
@@ -558,14 +560,14 @@ def test_such_a_voice_is_told_the_singers_own_card_or_another(monkeypatch: pytes
         s.sound(b, sing.Style(diction=None, **style))
         card = s.card(sing.Style(**style))
         rest = hue.lacking(hue.shade(card, f, style.get("body", 0)), m, f) if card else 0 * m
-        assert np.abs(given["m"][0].numpy() - m - rest / 8.686).max() < 1e-4  # what it lacks, and nothing else
+        assert np.abs(given["over"] - rest).max() < 1e-3  # what it lacks, and nothing else
         return dict(given)
 
     ph, h, loud = f["ph"], timbre.height(f["f0"]), f["loud"].astype(np.float64)
     says = [p.card(k).says(ph, h, loud) for k in (0, 1)]
 
     def off(b: dict, x: np.ndarray) -> float:
-        """dB at most between what is laid over the picture and the colour x."""
+        """dB at most between what is painted over the picture and the colour x."""
         x = hue.wash(*(v[None] for v in (np.pad(x, ((0, 0), (0, HUES - CARD))), ph, f["f0"], loud)))
         return 8.686 * float(np.abs(b["wash"].numpy() - x).max())
 

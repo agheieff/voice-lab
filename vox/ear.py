@@ -717,9 +717,20 @@ def _lay(jobs: list[tuple]) -> list[dict]:
             for i, (j, q) in enumerate(zip(jobs, ready))]
 
 
+def sung(e: np.ndarray, voiced: np.ndarray) -> np.ndarray:
+    """The steps in which somebody sings, whatever the ear thinks of them: there is a voice, not much weaker than the
+    loud parts of the line."""
+    level = _db(e, 0, 4).reshape(2 * len(voiced), -1).mean(1)
+    return (np.repeat(voiced, 2) > 0) & (level > np.percentile(level, 95) - 12)
+
+
 def _prepare(lp: np.ndarray, e: np.ndarray, voiced: np.ndarray, f0: np.ndarray, c: dict, pull: float) -> dict:
     """How well every sound fits every step."""
-    lp = among(lp.astype(np.float32), c["lang"])
+    lp = lp.astype(np.float32)
+    # held vowels of some high voices are silence to the ear: it took whole phrases for a rest, learnt so from its own
+    # labels, and squeezed the words into what was left
+    lp[np.ix_(sung(e.astype(np.float32), voiced), (SP, AP))] = -12.0
+    lp = among(lp, c["lang"])
     ph, opt, src = topology(c)
     x = emission(lp, ph, c["lang"])
     t = (np.arange(len(x)) + 0.5) / RATE

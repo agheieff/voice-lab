@@ -48,11 +48,12 @@ Size: **S** an evening, **M** some days, **L** weeks. Last looked through on 29 
     Choir Dataset have singers on microphones of their own. Ours are 18 cents and 30 ms apart unless a piece says
     otherwise (`vox/unison.py`). That spreads the overtones as wide as in one recording of an opera choir; how much of
     it is pitch and how much time is a guess. *Done when* there are numbers, with the script that found them.
-11. **What does a soloist sound like, in numbers? (M)** A voice can be brought to a [tone](COLOUR.md#a-tone): how strong
-    the first overtone is against the second, how much there is from 1 to 5 kHz, and how much from 2.4 to 3.6 kHz, where
-    trained voices ring. `opera`, `early` and `choir` were read from exercises and songs of nineteen singers, and the
-    last two are the same. Wanted: real ones, for every kind of voice and every height, from many singers in recordings
-    under a free licence in which the voice is alone. `python -m vox.tone` reads one, `vox/tone_read.py` made the table.
+11. **What sets a soloist of opera apart from one of early music, and both from a choir, in numbers? (M)** A voice can
+    be held against trained singers, vowel by vowel and note by note, a [tone](COLOUR.md#a-tone), and be made heavier or
+    lighter. `opera`, `early` and `choir` are the same so far, read from twenty-three singers, in songs, the basses in
+    exercises too, and only for the notes that they sang there. Wanted: real ones, for every kind of voice and every
+    height, from many singers in recordings under a free licence in which the voice is alone. `vox/tone_read.py` made
+    what there is.
 12. **What does each singer do well? (S)** Range, weak vowels, weak consonants, ring of the 58 voices, as a table and a
     page to listen to, so that one need not try them all. `python -m vox.tone VS-f8` has a part of it.
 
@@ -67,11 +68,11 @@ Size: **S** an evening, **M** some days, **L** weeks. Last looked through on 29 
     example from [OpenAIR](https://webfiles.york.ac.uk/OPENAIR/IRs/), each with a licence of its own: seconds in every
     octave, first reflections, room against direct sound. And let `piece.json` name a measured impulse response in place
     of a computed hall. *Done when* there is a table, and what was wrong is changed.
-15. **Voices that are missing (L).** The data have one countertenor, who sings exercises, no classical contralto, hardly
-    a classical note below F2, no boy or girl, and nobody who sings French with an r of the tongue, as opera and early
-    music want it; its touches are [made in the sound](TAKES.md#other-sounds) instead. Wanted: recordings with consent
-    and a free licence, or singers who would make them. Two or three hours of one singer count. `vox/ear.py` places the
-    labels, so clean audio with the words and the notes is enough.
+15. **Voices that are missing (L).** The data have one countertenor, who sings exercises and three short songs, no
+    classical contralto, hardly a classical note below F2, no boy or girl, and nobody who sings French with an r of the
+    tongue, as opera and early music want it; its touches are [made in the sound](TAKES.md#other-sounds) instead.
+    Wanted: recordings with consent and a free licence, or singers who would make them. Two or three hours of one singer
+    count. `vox/ear.py` places the labels, so clean audio with the words and the notes is enough.
 16. **Single notes of a theorbo and of a fortepiano (M).** With them a free band could play Monteverdi, or Schubert's
     songs. We found none under a free licence. Wanted: every string or every third key, softly to loudly, until the
     sound has died away, in a dry room, under CC0 or CC BY.

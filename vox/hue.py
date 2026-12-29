@@ -39,11 +39,11 @@ from scipy.ndimage import convolve1d
 
 from . import phones, timbre, tint
 from .audio import BANDS, NFFT, SR, mel
-from .colour import IFS, RING, SLOPE, Colour, curve, read, short, split
+from .colour import IFS, RING, SLOPE, Colour, chest, curve, read, short, split
 from .pack import TECH
 from .paths import MODELS, need, plainly
 from .rmvpe import fill
-from .timbre import AT, HISS, HZ, POINTS, VOWEL, WIDE, Seen, height, spread
+from .timbre import AT, HISS, HZ, POINTS, VOWEL, WIDE, Seen, beyond, height, spread
 from .tint import MOST, SOFT, VOICED
 
 WHOLE = Path(__file__).with_name("cards.npz")
@@ -80,6 +80,7 @@ class Flat:
     facts: np.ndarray  # as in FACTS, in units
     known: np.ndarray
     move: np.ndarray | None = None  # octaves at POINTS by which the formants are moved by hand
+    chest: float = 0.0  # and steps of colour.chest
 
     def says(self, ph: np.ndarray, h: np.ndarray, loud: np.ndarray) -> np.ndarray:
         """(T, CARD) dB against singers in general; a voiced consonant shows the throat, not the vowel."""
@@ -88,6 +89,8 @@ class Flat:
         low, middle, high = self.heard.T
         x, y = (np.clip(v[q], a, c) - b for v, a, b, c in zip((h, loud), low, middle, high))
         out[q] += x[:, None] * self.way[1] + y[:, None] / 10 * self.way[2] + self.way[WHICH[ph[q]]]
+        if self.chest:
+            out += self.chest * chest(h)
         if self.move is not None:
             full = usual(ph, h, loud)[:, :-1] + out[:, :-1]
             out[:, :-1] += slid(full, self.move) - full
@@ -97,7 +100,8 @@ class Flat:
         """On the way to another card: 0 is this one, 1 that one, and it goes on beyond."""
         way, facts = (a + much * (b - a) for a, b in ((self.way, other.way), (self.facts, other.facts)))
         return Flat(way, self.heard if much < 0.5 else other.heard, facts,
-                    other.known if much == 1 else self.known * other.known)
+                    other.known if much == 1 else self.known * other.known,
+                    other.move if self.move is None else self.move, self.chest + much * (other.chest - self.chest))
 
     def turned(self, hand: dict) -> Flat:
         """With dials turned by hand, as under "by hand" in a file."""
@@ -121,14 +125,16 @@ class Flat:
                 known[[NAMES.index(f"{k} {q}") for q in ("middle", "level")]] = 1
         low, high = (np.log2(1 + (hand.get("formants", 0) + hand.get(k, 0)) / 100)
                      for k in ("low formants", "high formants"))
+        step = self.chest + hand.get("chest", 0)
+        if step or low or high:
+            known[EQ] = 0  # a curve that has moved has another brightness; the hue says which
         if not (low or high):
-            return Flat(way, self.heard, facts, known, self.move)
-        known[EQ] = 0  # a curve that has moved has another brightness; the hue says which
+            return Flat(way, self.heard, facts, known, self.move, step)
         if low == high:
             more("body", 12 * low)
         else:
             known[NAMES.index("body")] = 0
-        return Flat(way, self.heard, facts, known, np.interp(AT, np.log2([800, 1250]), [low, high]))
+        return Flat(way, self.heard, facts, known, np.interp(AT, np.log2([800, 1250]), [low, high]), step)
 
 
 def anybody() -> Flat:
@@ -183,12 +189,6 @@ def usual(ph: np.ndarray, h: np.ndarray, loud: np.ndarray) -> np.ndarray:
     x = np.column_stack([np.ones(len(h)), np.minimum(h, 0), np.clip(h, 0, 0.75), np.maximum(h - 0.75, 0),
                          (loud + 20) / 10]).astype(np.float32)
     return x @ way[:5] + way[near[ph]] + h[:, None] * way[near[ph] + 1]
-
-
-def beyond(u: np.ndarray, h: np.ndarray) -> np.ndarray:
-    """What the curves in u, (T, CARD), leave open of the first overtone: that is what a hue says of it."""
-    f0 = 440 * 2 ** (h - 0.75)
-    return u[:, -1] - timbre.at(u[:, :-1], f0) + timbre.at(u[:, :-1], 2 * f0)
 
 
 def within(more: np.ndarray, h: np.ndarray) -> np.ndarray:
@@ -249,7 +249,7 @@ def lacking(asked: tuple[np.ndarray, np.ndarray, np.ndarray], m: np.ndarray, f: 
             j, many = [NAMES.index(f"{k} {q}") for q in ("middle", "level")], (x.hiss[:, 0] == i).sum()
             if (known * own.known)[j].all():
                 ways[k] = many / (many + HISSES) * np.clip(((facts - own.facts) * SCALE)[j], (-0.7, -10), (0.7, 10))
-    return tint.kept(out, m, f0, VOWEL[ph], loud) + tint.hissed(m, ph, ways)
+    return tint.kept(out, m, f0, ph, loud) + tint.hissed(m, ph, ways)
 
 
 def wash(hue: np.ndarray, ph: np.ndarray, f0: np.ndarray, loud: np.ndarray) -> np.ndarray:

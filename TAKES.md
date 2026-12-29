@@ -127,7 +127,7 @@ it ends, then the value. A smooth line goes through them. The part in **bold** i
 | `late` | | ms | how long after the beat the vowel begins; negative is before. In a take of a recording, which has no beats, only a change: `"+20"` |
 | `at`, `end` | | s | instead of `late`: when the vowel begins; when the note is over |
 | `long` | | share | how long the note is, as a share of its written length. 0.5: half of it, then silence, also inside a syllable, where the vowel then begins anew. 1.3: it goes on into the rest, or the next note comes so much later and is shorter |
-| `sounds` | | ms | consonants with their lengths and the vowel: `k=62+28 a r=55`, a closure of 62 ms, 28 until the vowel. This, `before` and `breath` only for the first note of a syllable |
+| `sounds` | | ms | consonants with their lengths and the vowel: `k=62+28 a r=55`, a closure of 62 ms, 28 until the vowel; `lː=140 a` a double l, which the syllable before shares. This, `before` and `breath` only for the first note of a syllable |
 | `before` | | share | how much of the consonants comes before the beat: 1 as usual, 0 all after it |
 | `breath` | **`ms`**, `still`, `db` | ms, ms, dB | length of the breath before the note, the silence after it, its level against the usual vowel |
 | `school` | **`like`** and the numbers of `vox/school.py` | | how a schooled voice stands on this note: `"early"`, or `{"width": 0.3, "arrive": 0.2}` to change only that; 0 leaves it to the performer. Not beside `"complete"` and not with `--after` |

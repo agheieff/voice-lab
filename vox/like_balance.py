@@ -9,7 +9,9 @@ from . import room
 from .like import Case
 
 NUMBERS = {"voice over players": ("dB, where both sound", "plain")}
-USUAL = {"voice over players": 6.0}  # what stage.py does unasked
+# What stage.py does unasked: the middle of four baroque recordings, which have 5 to 12 dB. The program that
+# takes voice and players apart was right to within 0.2 dB with mixes whose parts were known.
+USUAL = {"voice over players": 6.5}
 DIFFER = {"voice over players": 6.0}
 LONG = 3.0  # seconds of which one level is taken, as in room.course
 

@@ -10,12 +10,16 @@ repeats are not unrolled. --list names the singers and the range in which each s
 MIDI pitches.
 
 --like RECORDING borrows voice and manner from a recording of somebody alone, a few seconds up to a minute; what is
-sung there, if you give it with --like-words and --like-lang, makes it a little better.
+sung there, if you give it with --like-words and --like-lang, makes it a little better. The voice then goes twice as
+far from nobody's as it does by itself, --fit 1, and has the colour of the recording if that is 20 seconds long or more,
+--colour own. Say another number for more or less of each, --fit 0.5 --colour own:0.5; --fit 0 --colour own:0 is without
+both.
 
 --colour FILE.json, made by vox.colour or by hand, puts somebody's colour over any of these voices, or more ring, more
 fundamental, darker vowels; --colour VS-m1 that of a singer the voices learnt from; VS-m1:1.5 is one and a half times as
 much. With --like it can also be own, the colour of that recording, or own:0.5. '{"tone": "opera"}' says instead where
-the voice is to arrive, whoever sings: see vox/tone.py. COLOUR.md has all that such a file can say.
+the voice is to arrive, whoever sings, and '{"tone": "opera", "chest": 1}' the same a step heavier: see vox/tone.py.
+COLOUR.md has all that such a file can say.
 
 --write-take FILE.json writes down what was sung, a note a line, and --take FILE.json sings what such a file says, about
 all notes or a few; the rest is the performer's. A complete take can stand in the place of the score. --keep FILE.npz
@@ -40,6 +44,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -49,7 +54,12 @@ from .data import LANGS
 from .paths import new, plainly
 from .perform import SINGERS
 
+if TYPE_CHECKING:
+    from .example import Example
+
 LEAD = 0.8  # seconds before the first beat
+FIT = 1.0  # what --fit is for a voice that has a recording and no name, see lent
+ENOUGH = 20.0  # seconds of a recording; a shorter one says too little of a colour
 # what may be said beside --after, and what says nothing where a take stands in the place of the score
 AFTER = {"out", "take", "after", "keep", "write_take", "dry", "steps", "device", "like", "like_words", "like_lang"}
 SCORE = {"part", "xml_voice", "staff", "verse", "transpose", "tempo", "hard_c", "sway", "timing", "rubato"}
@@ -88,6 +98,28 @@ def free(said: set[str], much: float, timing: dict) -> dict:
     return dict(rubato=much) | tempo.soloist(timing) | (dict(rubato=much) if "rubato" in said else {})
 
 
+def coloured(what: str, like: Example) -> colour.Colour:
+    """The colour that is asked for, with that of the recording in it. Not all that rustles there is breath."""
+    return colour.believed(colour.asked(what, like.quiet()))
+
+
+def lent(st: sing.Style, said: set[str], like: Example) -> str:
+    """What a voice gets by itself that has a recording and no name; what somebody wrote goes before. Shown an example,
+    voice2 comes out near nobody in particular. With both of these it was taken for the right one of 68 people twice as
+    often, and its sounds were less plain (COLOUR.md has the numbers). Back comes why it goes without the colour."""
+    if "fit" not in said:
+        st.fit = FIT
+    if "colour" in said or st.clean:  # it would bring the recording's room and microphone, --clean is without them
+        return ""
+    if like.seconds < ENOUGH:
+        return f", without its colour, which is read from {ENOUGH:g} s on"
+    try:
+        st.colour = coloured("own", like)
+    except ValueError as e:  # nobody asked for it, so the song is sung all the same
+        return f", without its colour: {e}"
+    return ""
+
+
 def written(o: argparse.Namespace, said: set[str]) -> take.Take:
     """The complete take that stands in the place of the score, with what --take says beside it."""
     whole = take.load(o.score)
@@ -111,7 +143,8 @@ def main() -> None:
     a.add_argument("--staff", help="limit the voice to this MusicXML staff")
     a.add_argument("--verse", default="1")
     a.add_argument("--singer", nargs="+", default=[])
-    a.add_argument("--like", type=Path, help="a recording whose voice and manner to borrow")
+    a.add_argument("--like", type=Path, help=f"a recording whose voice and manner to borrow; then --fit is {FIT:g} "
+                                             f"and, from {ENOUGH:g} s on, --colour own, if you do not say otherwise")
     a.add_argument("--like-words", default="", help="what is sung there")
     a.add_argument("--like-lang", default="", choices=("", *LANGS))
     a.add_argument("--clean", action="store_true", help="that voice, but as if recorded in a dry studio")
@@ -143,7 +176,8 @@ def main() -> None:
     a.add_argument("--life", type=float, default=sing.Style.life,
                    help="0: the average singer, with every seed the same; 1: a real one, with every seed another")
     a.add_argument("--push", type=float, default=sing.Style.push)
-    a.add_argument("--fit", type=float, default=sing.Style.fit, help="1 sets singers twice as far apart")
+    a.add_argument("--fit", type=float, default=sing.Style.fit, help=f"1 sets singers twice as far apart; usual is "
+                                                                     f"{sing.Style.fit:g}, after --like {FIT:g}")
     a.add_argument("--takes", type=int, default=sing.Style.takes, help="performances to choose from")
     a.add_argument("--tries", type=int, default=1, help="renderings to choose from")
     a.add_argument("--seed", type=int, default=0)
@@ -220,7 +254,11 @@ def main() -> None:
             raise ValueError(f"{example_[0]}, after which this was sung, is gone; say with --like where it is")
         like = example.listen(Path(example_[0]), example_[2], example_[1], o.device)
     if not kept:
-        st.colour = colour.asked(o.colour, like) if own else tone
+        st.colour = coloured(o.colour, like) if own else tone
+        if like and not st.voice and not singer.voice.shape.hues:  # one that goes by cards has a way of its own
+            why = lent(st, said, like)
+            print(f"after {o.like.name}, {like.seconds:g} s: --fit {st.fit:g}" +
+                  (f" --colour {o.colour or 'own'}" if st.colour else "") + why)
     if kept:
         kept, spans = edit.again(singer, kept, wish, o.steps, like)
         print("sung again: " + (", ".join(f"{a:.2f} to {b:.2f} s" for a, b in spans) or "nothing"))

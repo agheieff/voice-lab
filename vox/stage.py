@@ -53,6 +53,7 @@ its bars, or "end". Of two bars 12 the second is "12b":
              IPA: see vox/say.py. For a stretch or a note it stands in notes. "ornaments": how the signs of the score
              are sung, "french" or {"like": "french", "trill": {"hold": 0.3}, "who": "one", "alike": 0.8}; "none"
              leaves them out
+             "way": "declaimed": a quick aria, its words declaimed, see DECLAIM.md
   singers    [{"part": ..., "voices": [...]}, ...]: a voice is a singer or a mix, {singer: weight}. More, if wanted:
              xml_voice, 2 for the second voice on the staff, by its number in MusicXML; and staff, if two staves of the
              part use the same number. That line needs words of its own; it and its stems are called SA-v2 or SA-s1-v2;
@@ -62,7 +63,7 @@ its bars, or "end". Of two bars 12 the second is "12b":
              the name of a singer, "VS-m1:1.5" for more of it, or {"like": "VS-m1", "amount": 0.8, "ring": 4}
              (COLOUR.md); under style it is for everybody. {"tone": "early"} is where the voice is to arrive, whoever
              sings. Where style names a school, opera, early or choir, that is so by itself, unless a card is named;
-             {"tone": 0} leaves the voices as they are;
+             {"tone": 0} leaves the voices as they are; {"chest": 1} makes them a step heavier, -1 a step lighter;
              take, a file that says what single notes are to do; habits, a file with somebody's habits, "anna.json:1.5"
              for more of them (TAKES.md has both), or {"like": "anna.json", "climb": 2}, 2 dB louder a semitone;
              at, metres right of the middle and away from the microphones; turned, degrees away from them; spread,
@@ -71,8 +72,9 @@ its bars, or "end". Of two bars 12 the second is "12b":
              group: rows with the same name are one singer, with one level. If sung.musicxml has as several parts
              what the score prints as one, it is the name of that part, and film/ finds its notes
   band       [{"part": ..., "as": "V1"}, ...], with gain, pan, pedal; vox/accompany.py has the instruments.
-             band_gain: dB over the voices (-6), before the hall and over the whole piece. Or {"is": dB of the voices
-             over them, "quarters": [from, to]}: as heard in the hall, between these; a sample says so.
+             band_gain: {"is": dB of the voices over them, "quarters": [from, to]}, as heard in the hall and between
+             these, or in the whole piece; {"is": 6.5} unasked, the middle of four recordings. Or a number: dB over
+             the voices before the hall, which adds 3 to 5 to the players, because they stand further away.
              band_at: metres to either side and away; early: seconds before the voices, because bows and hammers speak
              late; ride: the share of its contrasts that is taken away
   hall       dry, studio, salon, chamber, court, theatre, hall, chapel, church or cathedral; or like one of them with
@@ -546,14 +548,21 @@ def sing(p: Piece, load: Callable[[], Singer], o: argparse.Namespace) -> None:
         print(f"{p.name}, {name}: {len(y) / SR:.1f} s in {time.time() - t:.0f} s", flush=True)
 
 
+def _balance(p: Piece) -> dict | float:
+    return p.want.get("band_gain", {"is": like.section("balance").USUAL["voice over players"]})
+
+
 def _above(p: Piece, c: score.Clock, voices: np.ndarray, band: np.ndarray) -> float:
-    """dB by which the players have to be louder for the balance that a sample says."""
-    a, b = p.want["band_gain"].get("quarters", (0, p.end))
+    """dB by which the players have to be louder for the balance that is asked for."""
+    asked = _balance(p)
+    a, b = asked.get("quarters", (0, p.end))
     cut = slice(max(0, round((c(a) + LEAD) * SR)), round((c(b) + LEAD) * SR))
     now = like.section("balance").numbers(voices[:, cut], band[:, cut])
     if not now:
+        if "band_gain" not in p.want:  # they hardly sound together, so nothing is covered
+            return 0.0
         raise ValueError(f"{p.name}: band_gain is about quarters {a:g} to {b:g}, and nobody sings there")
-    more = now["voice over players"][0] - p.want["band_gain"]["is"]
+    more = now["voice over players"][0] - asked["is"]
     print(f"{p.name}: in quarters {a:g} to {b:g} the voices stand {now['voice over players'][0]:.1f} dB over the "
           f"players; these are changed by {more:+.1f} dB")
     return more
@@ -631,7 +640,7 @@ def mix(p: Piece) -> None:
         x = np.stack([soxr.resample(y, rate, SR, quality="HQ") for y in x.T])
         x = np.pad(x, ((0, 0), (round((LEAD + c(0) - want.get("early", 0.035)) * SR), 0)))
         x = x * room.ride(x.sum(0), want.get("ride", 0.25))
-        voices, gain = sum(y * 10 ** (g / 20) for y, g in zip(sounds, gains)), want.get("band_gain", -6.0)
+        voices, gain = sum(y * 10 ** (g / 20) for y, g in zip(sounds, gains)), _balance(p)
         gains += [room.beside(voices, x.sum(0)) + (-6.0 if isinstance(gain, dict) else gain)] * 2
         right, away = want.get("band_at", [2.4, 4.6])
         sounds, seats = [*sounds, *x], [*seats, (-right, away), (right, away)]
@@ -643,7 +652,7 @@ def mix(p: Piece) -> None:
         x = [y * (band if i >= len(crew) else voices) for i, y in enumerate(sounds)]
         return room.stage(x, seats, want.get("hall", "chamber"), gains, want.get("wet", 0.0), players)
 
-    if players and isinstance(want.get("band_gain"), dict):
+    if players and isinstance(_balance(p), dict):
         y, z = heard(1.0, 0.0), heard(0.0, 1.0)
         y = y + z * 10 ** (_above(p, c, y, z) / 20)
     else:

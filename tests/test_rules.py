@@ -41,7 +41,7 @@ from vox import (
     voice,
     words,
 )
-from vox.audio import BANDS, FPS, SR, load, save
+from vox.audio import BANDS, FPS, HOP, SR, load, save
 from vox.paths import MODELS, RAW
 from vox.stage import Piece
 
@@ -409,6 +409,7 @@ def test_words_may_say_when_they_are_sung() -> None:
     assert abs(begin[0] - 0.5) < 0.15 and abs(begin[1] - 1.6) < 0.15
     c = ear.place(lp, np.zeros((n * 8, 6)), [["n", "a"], ["n", "a"]], n, "it", begins=[None, 1.6])
     assert [round(t, 1) for p, t in zip(c["ph"], c["t0"]) if p == "n"][-1] in (1.5, 1.6, 1.7)
+    assert example.spell("[ɡ| ɡ l ɔ ɹ i]", "en") == example.spell("[ɡ l ɔ ɹ i]", "en")  # as vox.mend prints them
 
 
 def test_a_word_may_begin_after_a_rest_that_was_taken_for_it() -> None:
@@ -464,6 +465,28 @@ def test_the_ear_takes_no_sound_for_silence() -> None:
     heard = ear.hear(ear.Ear().eval(), x, torch.zeros(60)).exp()
     assert (heard[:40, ear.SP] == 1).all() and (heard[80:, ear.SP] == 1).all()
     assert heard[45:75, ear.SP].max() < 0.9
+
+
+def test_a_rest_is_not_voiced_and_loud() -> None:
+    """Held vowels of some high voices are silence to the ear: whole phrases became rests, their words an instant."""
+    n = 120
+    said = [("SP", -1), ("l", 0), ("a", 0), ("SP", -1)]
+    c = dict(id="x", lang="zh", n=n, ph=[p for p, _ in said], word=[w for _, w in said], guess=[1] * 4, kind=[2] * 4,
+             t0=[0.0, 0.3, 0.7, 1.0], **{k: [0] * 4 for k in ("pitch", "notedur", "tech", "bad", "long")})
+    heard = np.full((2 * n, len(phones.SYMBOLS)), -9.0, np.float32)
+    heard[:, phones.ID["SP"]] = -0.01  # so sure that nobody sings
+    heard[60:66, phones.ID["l"]], heard[66:180, phones.ID["a"]] = -4.0, -5.0
+    voiced = np.zeros(n)
+    voiced[30:90] = 1
+    e = np.full((n * HOP // ear.FINE, 6), -80.0)
+    e[30 * 8:90 * 8] = -30.0
+    out, = ear._lay([(heard, e, voiced, np.full(n, 440.0), c, 0.0)])
+    at = dict(zip(out["ph"], np.append(out["t0"], n / FPS)))
+    assert out["ph"] == ["SP", "l", "a", "SP"]
+    assert abs(at["l"] - 30 / FPS) < 0.03 and abs(out["t0"][-1] - 90 / FPS) < 0.03
+    assert at["a"] - at["l"] < 0.08
+    e[:] = -80.0  # a voice as weak as everything else is only what the ear hears
+    assert ear.sung(e, voiced).sum() == 120 and not ear.sung(e, np.zeros(n)).any()
 
 
 def test_the_longest_consonants_are_not_copied() -> None:
@@ -531,8 +554,12 @@ def test_a_worn_record_is_told_when_its_vowels_begin() -> None:
     vowels = [t for p, t in zip(c["ph"], c["t0"]) if p in phones.SYLLABIC]
     assert vowels == pytest.approx([1.0, 2.0, 2.6], abs=0.05)
     assert c["ph"][-1] == "SP" and c["t0"][-1] == pytest.approx(3.4, abs=0.05)
-    with pytest.raises(ValueError, match="2"):
+    sounds = [p for p, t, b in zip(c["ph"], c["t0"], [*c["t0"][1:], 5.0]) if p == "tʰ|" and b - t > 0.02]
+    assert sounds  # however little there is to be heard, a consonant has the time it needs
+    with pytest.raises(ValueError, match=r"begin|\[ɡ l ɔ ɹ i\] \(2\)$"):
         mend.by_times(e, "[ɡ l ɔ ɹ i]@1.0 [tʰ u]@2.6", who, sing.Style())
+    c = mend.by_times(e, "[l] [a]@1.0 [s i]@2.0 [s]", who, sing.Style()).clip  # l'a, s'y: a word without a vowel
+    assert [p for p in c["ph"] if p not in ("SP", "AP")] == ["l", "a", "s", "i", "s"]
 
 
 def test_a_mended_place_joins_without_a_seam() -> None:
@@ -1061,6 +1088,21 @@ def test_the_performer_is_told_only_what_recordings_say():
     assert not told[-1]["asked"].any()
 
 
+def test_noise_that_never_stops_is_not_the_singers_breath():
+    rng, n = np.random.default_rng(0), 600
+    rest = np.arange(n) % 100 > 85
+    breath, hiss = np.where(rest, -80.0, -42.0) + rng.normal(0, 1, n), -40.0 + rng.normal(0, 1, n)
+
+    def heard(noise: np.ndarray) -> np.ndarray:
+        e = example.Example(np.zeros(1), 1.0, {}, np.full(n, 220.0), np.ones(n), np.full(n, -20.0), noise, np.zeros(1),
+                            "it", 0.0)
+        return e.quiet().noise[~rest]
+
+    both = 10 * np.log10(10 ** (breath / 10) + 10 ** (hiss / 10))
+    assert abs(heard(breath) - breath[~rest]).max() < 0.1  # nothing is taken from a clean recording
+    assert (both - breath)[~rest].mean() > 4 and abs((heard(both) - breath[~rest]).mean()) < 1.5
+
+
 def test_fit_sets_singers_apart_and_leaves_nobody_alone():
     torch.manual_seed(0)
     net = voice.Voice(voice.Shape(2, dim=64, heads=2, enc=1, dec=1)).eval()
@@ -1080,12 +1122,44 @@ def test_fit_sets_singers_apart_and_leaves_nobody_alone():
     assert torch.allclose(sung(2, fit=1.0), nobody, atol=1e-4)
     apart = (sung(0, fit=1.0) - sung(1, fit=1.0)).square().mean()
     assert apart > 1.5 * (first - second).square().mean()
+    # as far in every frame as is said for it
+    assert torch.equal(sung(0, fit=torch.ones(1, n)), sung(0, fit=1.0))
+    assert torch.equal(sung(0, fit=torch.zeros(1, n)), first)
+    moved = (sung(0, fit=(torch.arange(n) < n // 2)[None].float()) - first).square().mean((0, 2))
+    assert moved[:n // 2 - 4].mean() > 5 * moved[n // 2 + 4:].mean()
     # a lent accent: what is pressed is the singer of the voice, not the one who lends the accent
     lent = dict(singer=torch.zeros(1, n).long(), timbre=net.ctx.singer(torch.ones(1, 1).long()))
     plain = net.paint(b | lent, steps=2, size=n, lap=8)
     more = net.paint(b | lent, steps=2, size=n, lap=8, fit=1.0)
     towards = net.paint(b | dict(singer=torch.ones(1, n).long()), steps=2, size=n, lap=8) - nobody
     assert ((more - plain) * towards).sum() > 0
+
+
+def test_a_borrowed_voice_goes_no_further_where_nobody_sings():
+    ph = np.repeat([phones.ID[p] for p in ("SP", "a", "t|", "a", "AP")], 12)
+    n, given = len(ph), []
+
+    class Voice:
+        shape, ctx = SimpleNamespace(hues=0), SimpleNamespace(singer=SimpleNamespace(weight=torch.zeros(2, 4)))
+
+        def paint(self, b, fit, examples, **_):
+            given.append((fit, len(examples)))
+            return torch.zeros(1, n, 128)
+
+    s = sing.Singer.__new__(sing.Singer)
+    s.dev, s.voice, s.meta = "cpu", Voice(), dict(singers=["IT-Bass-1"])
+    s.voc = SimpleNamespace(long=lambda m, f0: torch.zeros(1, n * HOP))
+    whole = torch.zeros(1, n, dtype=torch.long)
+    b = dict(ph=torch.from_numpy(ph)[None], note=whole + 60, f0=torch.full((1, n), 220.0), **{k: whole for k in (
+        "lang", "bel", "ph_prev", "ph_next", "clear", "tech")}, **{k: whole - 40.0 for k in ("hum", "loud", "noise")},
+             **{k: whole + 6.0 for k in ("since", "until", "n_since")})
+    like = SimpleNamespace(pieces=lambda: [(0, 8)], frames=lambda u, v, dev: dict(lang=torch.zeros(1, v - u).long()))
+    for voice_, example_, fit in (({}, like, 1.5), ({}, like, 0.0), ({"IT-Bass-1": 1.0}, like, 1.5), ({}, None, 1.5)):
+        s.sound(b, sing.Style(voice=voice_, fit=fit, diction=None), like=example_)
+    (far, shown), *rest = given
+    assert shown == 1 and rest == [(0.0, 1), (1.5, 1), (1.5, 0)]  # nothing is new for a name, nor without an example
+    assert far.shape == (1, n) and torch.allclose(far[0, [*range(15, 21), *range(39, 45)]], torch.tensor(1.5))
+    assert not far[0, [*range(9), *range(27, 33), *range(51, n)]].any() and far.diff().abs().max() < 0.4  # no steps
 
 
 def test_a_light_syllable_is_on_its_note():

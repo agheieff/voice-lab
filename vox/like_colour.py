@@ -26,14 +26,14 @@ def card(case: Case, a: float, b: float) -> colour.Colour | None:
     if (e := case.listen(a, b)) is None:
         return None
     whole, voice, rest = (case.sound(a, b, k) for k in ("audio", "voice", "rest"))
-    seen = colour.of_example(e)
+    seen = colour.of_example(e.quiet())
     if whole is not None:
         heard = like_room.numbers(whole)
         room = fill(like_room.USUAL, heard, like_room.DIFFER, like_room.NUMBERS) if heard else {}
         seen = replace(seen, d=seen.d - (like_room.tone(like_room.says(room)["hall"]) if room else 0)
                        + (0 if rest is None else taken(whole, voice, rest)))
     try:
-        return colour.read(seen, case.who, f"{case.name}, seconds {a:g} to {b:g}")
+        return colour.believed(colour.read(seen, case.who, f"{case.name}, seconds {a:g} to {b:g}"))
     except ValueError as why:
         return print(f"no colour: {why}")
 

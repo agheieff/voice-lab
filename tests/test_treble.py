@@ -115,6 +115,15 @@ def test_a_voice_that_hears_needs_the_times_of_a_few_words_only(tmp_path, monkey
                     mend.main()
 
 
+def test_who_says_when_every_vowel_begins_gets_the_consonants_of_a_singer() -> None:
+    said = [["k", "a", "ɾ", "a"], ["l"], ["s", "p", "ɔ", "z", "a"]]
+    for at in ([[3.2, 3.9], [], [4.4, 5.0]], [[3.2, 3.9], [4.2], [4.4, 5.0]]):
+        assert mend.timed(said, at)
+    for at in ([[3.2], [], [4.4, 5.0]], [[], [], []]):
+        assert not mend.timed(said, at)
+    assert not mend.timed([], [])
+
+
 def test_a_rest_may_begin_later_than_its_label_says() -> None:
     a, sil, b, most = *(phones.ID[p] for p in ("a", phones.SIL, "b")), round(mislabel.MOST)
     ph = np.array([sil] * 40 + [a] * 20 + [sil] * 100 + [b] * 5 + [a] * 20)

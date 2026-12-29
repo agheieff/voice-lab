@@ -50,7 +50,9 @@ there changes nothing, and what `piece.json` says itself counts more.
   sample says how fast. A plain list instead is taken as it is.
 - Old music that sounds a semitone lower than printed still needs `"pitch": -1` where there is no clock.
 - The colour is that of the voice without its hall and without what the separation took from it, as far as both can be
-  measured; the microphone stays in it. For less of it write `"amount": 0.5` in the card, or name another in `colour`.
+  measured; the microphone stays in it. The noise that a separation leaves in a voice is easily read as breath, so more
+  than 5 dB of that over the usual is not believed. For less of the colour write `"amount": 0.5` in the card, or name
+  another in `colour`.
 
 Not read: phrases, dynamics, and the proportions of the tempi.
 

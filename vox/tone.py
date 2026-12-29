@@ -14,22 +14,25 @@ card of a soprano without a ring any voice loses its own. A tone says what is to
 in the louder half of the vowels, and as if a, e, i, o and u were sung equally often and always as loudly: else a text
 full of i would pass for a bright voice, and a lullaby would get the ring of a battle. In a colour it stands as "tone":
 
-  "opera", "early", "choir"    as trained singers have it who sing out (tone_read.py), women or men, by the name of the
-                               singer or the height; "early tenor" says which
+  "opera", "early", "choir"    as trained singers have it in songs: women, tenors or basses, by the name of the singer
+                               or the height; "early tenor" says which. The voice is held against them in the whole
+                               spectrum, vowel by vowel, not only in the three numbers (tone_read.py). Nothing sets the
+                               three schools apart so far: the recordings that we may use do not say it
   {"F4": {"ring": -14}, "C5": {"ring": -15, "treble": -5}}     at these notes. Between two of them the one goes over
                                into the other, beyond the last it stays; what is not said is left as it is
   {"ring": -14}                the same on all notes
-  "VS-f8", "anna.json"         what a singer has, or a file written by vox.colour or vox.tone
+  "VS-f8", "anna.json"         what a singer has, or a file written by vox.colour or vox.tone, or one like trained.json,
+                               of singers of one's own choice; all of it goes into what --keep writes
   {"like": "early", "vary": 1} every seed is another person, about 1.5 dB from the next
   0                            the voice is left as it is
 
-What is turned by hand comes on top: {"tone": "early", "ring": 2} has 2 dB more ring than that. In a piece whose style
-names a school of singing the tone is that of the school, unless something else is said of it or a card is named, which
-has numbers of its own (by_school).
+What is turned by hand comes on top: {"tone": "early", "chest": 1} is a step heavier than those singers, {"tone":
+"early", "ring": 2} has 2 dB more ring. In a piece whose style names a school of singing the tone is that of the school,
+unless something else is said of it or a card is named, which has numbers of its own (by_school).
 
-The picture is measured and changed, differently at every note, until the numbers are there: in the way in which singers
-differ from each other who differ in these numbers (_ways). That needs no sound: read from a picture they are within
-about 1 dB of what is read from the sound itself.
+The picture is measured and changed, differently at every note but alike for all vowels of a note, until the voice is
+there. Numbers are reached in the way in which singers differ from each other who differ in them (_ways). That needs no
+sound: read from a picture they are within about 1 dB of what is read from the sound itself.
 """
 
 from __future__ import annotations
@@ -49,13 +52,17 @@ from . import colour, phones, timbre, tint
 from .audio import BANDS, FPS
 from .colour import Colour, _height, _note, _numbers, number
 from .paths import new, plainly
-from .timbre import AT, VOWEL, WIDE, height, spread
+from .timbre import AT, POINTS, VOWEL, WIDE, General, beyond, height, spread, trained
 
 if TYPE_CHECKING:
     from .sing import Style
 
 NAMES = ("fundamental", "treble", "ring")
-KINDS = dict(soprano="women", alto="women", tenor="men", bass="men")  # whose line of tones.json is whose
+SCHOOLS = ("opera", "early", "choir")
+KINDS = dict(soprano="women", alto="women", tenor="tenors", bass="basses")  # whose part of trained.json is whose
+WHOSE = dict(women=("Soprano", "Alto", "VS-f", "VS-m9"), tenors=("Tenor", "VS-m3", "VS-m6", "VS-m7", "VS-m11"),
+             basses=("Bass", "VS-m"))  # and which of them a singer is of that name, the first that fits.
+# VS-m9 is a countertenor. He sings where women do, with their first overtone (3.5 dB beside it, 5.7 beside the tenors')
 MOST = 15.0  # dB by which a number may be moved
 COUNT = np.array([1.0, 0.6, 1.0])  # how much each number counts where not all can be had
 APART = np.array([1.5, 1.0, 1.5])  # dB by which people differ who sing alike, once "vary" is 1
@@ -65,6 +72,8 @@ FEW = 40  # frames of louder vowels from which a note can be measured
 REACH = 5 / 12  # octaves around a note that are heard for it
 EVEN = [phones.ID[p] for p in "aeiou"]
 HEIGHTS = np.linspace(-1.75, 2, 16)  # octaves above C4, from E♭2 to C6
+STAIR = np.linspace(-1.75, 2, 46)  # the same, every semitone
+ROUNDS = 3  # in which a voice is brought to where trained singers are: one leaves it 1.9 dB beside them, three 1.5
 Wish = str | dict | float | None
 
 
@@ -105,7 +114,7 @@ def of_sound(ph: np.ndarray, h: np.ndarray, loud: np.ndarray) -> np.ndarray:
     return of_curves(usual(ph, h, loud), h) - np.mean(even, 0)
 
 
-def _middle(x: np.ndarray) -> np.ndarray:
+def middle(x: np.ndarray) -> np.ndarray:
     """The mean of the middle half. It is as little moved by a few odd frames as the median, but does not jump."""
     k = len(x) // 4
     return np.sort(x, 0)[k:len(x) - k].mean(0)
@@ -141,23 +150,18 @@ class Sung:
     def numbers(self, more: np.ndarray | float = 0.0) -> np.ndarray:
         """(notes, 3) dB, nan where a note is hardly sung. more: dB laid over the picture."""
         x = marks(self.m + more / 8.686, self.f0) - self.less
-        return np.array([_middle(x[i]) if len(i) >= FEW else [np.nan] * 3 for i in self.rows])
+        return np.array([middle(x[i]) if len(i) >= FEW else [np.nan] * 3 for i in self.rows])
 
 
 # -- what is asked for --
 
-@cache
-def styles() -> dict[str, dict]:
-    return json.loads((Path(__file__).parent / "tones.json").read_text("utf-8"))
-
-
 def kind(voices: Iterable[str], h: float) -> str:
-    """Whose line it is that lies so high in the middle, octaves above C4. A tenor and an alto may sing the same notes:
-    the names of the singers know better."""
-    for who, names in dict(men=("Tenor", "Bass", "VS-m"), women=("Soprano", "Alto", "VS-f")).items():
-        if {any(k in v for k in names) for v in voices} == {True}:
-            return who
-    return "men" if 60 + 12 * h < 59 else "women"
+    """Which of the trained singers a voice is held against that lies so high in the middle, octaves above C4: those who
+    sing there. A tenor and an alto may sing the same notes: the names of the singers know better."""
+    of = {next((k for k, names in WHOSE.items() if any(n in v for n in names)), "") for v in voices}
+    if len(of) == 1 and of != {""}:
+        return of.pop()
+    return min(WHOSE, key=lambda k: abs(h - np.mean(trained()[k]["heard"][0])))
 
 
 def _row(d: dict, where: str) -> list[float]:
@@ -165,28 +169,34 @@ def _row(d: dict, where: str) -> list[float]:
     return [d.get(k, np.nan) for k in NAMES]
 
 
-def asked(what: Wish, voices: Iterable[str] = (), h: float = 0.0, seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
-    """At which heights, octaves above C4, and what there: (notes,) and (notes, 3), nan where nothing is said. voices
-    and h say what kind of voice it is, where that counts."""
+def asked(what: Wish, voices: Iterable[str] = (), h: float = 0.0, seed: int = 0
+          ) -> tuple[General | None, np.ndarray, np.ndarray]:
+    """Whose vowels are the goal, if they are those of trained singers; at which heights, octaves above C4; and what
+    there, or beyond those singers: (notes, 3), nan where nothing is said. voices and h say what kind of voice it is."""
+    none = np.zeros(1), np.zeros((1, 3))
     if isinstance(what, str):
         name, _, which = what.partition(" ")
-        if name not in styles():
-            raise ValueError(f"no tone is called {what!r}; there are {', '.join(styles())}, a singer, a file, numbers")
+        if name not in SCHOOLS:
+            raise ValueError(f"no tone is called {what!r}; there are {', '.join(SCHOOLS)}, a singer, a file, numbers")
         if which and which not in KINDS:
             raise ValueError(f"tone {what!r}: no voice is called {which!r}; there are: {', '.join(KINDS)}")
-        return asked(styles()[name][KINDS[which] if which else kind(voices, h)])
+        return General.trained(trained()[KINDS[which] if which else kind(voices, h)]), *none
     if not isinstance(what, dict) or not what:
-        raise ValueError(f"a tone is {', '.join(styles())}, a singer, a file, or numbers, not {what!r}")
+        raise ValueError(f"a tone is {', '.join(SCHOOLS)}, a singer, a file, or numbers, not {what!r}")
     if "like" in what:
         if odd := set(what) - {"like", "vary"}:
             raise ValueError(f"beside 'like' a tone has 'vary', not {', '.join(sorted(odd))}")
-        at, goal = asked(what["like"], voices, h)
+        who, at, goal = asked(what["like"], voices, h)
         one = np.random.default_rng([seed, 23]).normal(size=3)
-        return at, goal + np.clip(one, -1.5, 1.5) * APART * number(what.get("vary", 0), "vary", "the tone")
+        return who, at, goal + np.clip(one, -1.5, 1.5) * APART * number(what.get("vary", 0), "vary", "the tone")
+    if set(what) & set(WHOSE):  # a file like trained.json
+        if (k := kind(voices, h)) not in what:
+            raise ValueError(f"the tone says nothing of {k}, only of {', '.join(what)}")
+        return General.trained(what[k]), *none
     if all(k in NAMES for k in what):
-        return np.zeros(1), np.array([_row(what, "the tone")])
+        return None, np.zeros(1), np.array([_row(what, "the tone")])
     rows = sorted((_height(k), _row(d, k)) for k, d in what.items())
-    return np.array([x for x, _ in rows]), np.array([g for _, g in rows])
+    return None, np.array([x for x, _ in rows]), np.array([g for _, g in rows])
 
 
 def said(what: Wish, folder: str | Path = ".") -> Wish:
@@ -196,9 +206,14 @@ def said(what: Wish, folder: str | Path = ".") -> Wish:
         return None if what is None else 0
     if isinstance(what, dict) and "like" in what:
         what = what | dict(like=said(what["like"], folder))
-    elif isinstance(what, str) and what.partition(" ")[0] not in styles():
+    elif isinstance(what, str) and what.partition(" ")[0] not in SCHOOLS:
         what = _named(what, Path(folder))
-    asked(what)
+    of = set(what) & set(WHOSE) if isinstance(what, dict) else ()
+    for k in of:  # which of them is needed the voice will say
+        if lacks := {"vowels", "heard", "way", "first", "air"} - set(what[k] if isinstance(what[k], dict) else ()):
+            raise ValueError(f"the tone lacks {', '.join(sorted(lacks))} of {k}: such a file is like vox/trained.json")
+    if not of:
+        asked(what)
     return what
 
 
@@ -219,13 +234,17 @@ def written(at: np.ndarray, numbers: np.ndarray) -> dict[str, dict[str, float]]:
             if np.isfinite(row).all()}
 
 
+def fourths(low: float, high: float) -> np.ndarray:
+    """Heights from the one to the other, about a fourth from each to the next."""
+    return np.linspace(low, high, max(2, round((high - low) * 12 / 5) + 1))
+
+
 def _of_card(c: Colour) -> tuple[np.ndarray, np.ndarray]:
     """What the singer of a card has, a fourth from note to note. For the singers of the sets that is on average 2.5 dB
     from what their recordings have; read() is exact."""
     if not c.measured:
         raise ValueError("a colour that is only set by hand has no tone of its own")
-    low, _, high = c.heard[0]
-    at = np.linspace(low, high, max(2, round((high - low) * 12 / 5)))
+    at = fourths(*c.heard[0][::2])
     rows = [np.full(5, x) for x in at]
     return at, np.array([_with(*c.says(np.array(EVEN), h, np.full(5, LOUD)), h).mean(0) for h in rows])
 
@@ -243,7 +262,7 @@ def by_school(c: Colour | None, school: str | dict | None, many: bool) -> Colour
     """A colour with the tone of a school of singing where nothing is said of a tone, and no card is named. many:
     several sing the same part, and are to stay different people."""
     what, name = c.tone if c else None, school.get("like") if isinstance(school, dict) else school
-    if what is None and name in styles() and not (c and c.measured and c.amount):
+    if what is None and name in SCHOOLS and not (c and c.measured and c.amount):
         what = name
     if many and what and not (isinstance(what, dict) and "like" in what):
         what = {"like": what, "vary": 1}
@@ -292,38 +311,102 @@ def ways(h: np.ndarray) -> np.ndarray:
 
 
 @dataclass
-class Dials:
+class Curves:
+    """What is laid over a voice, alike for all vowels of a note."""
     at: np.ndarray  # heights
-    x: np.ndarray  # (notes, 3): by how many dB fundamental, treble and ring are to change there
+    y: np.ndarray  # (heights, POINTS + 1) dB there, the last of the first overtone
 
-    def curves(self, h: np.ndarray, way: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
-        """(T, POINTS) dB and dB of the first overtone for frames at heights h. way: ways(h), if it is there."""
-        x = np.column_stack([np.interp(h, self.at, v) for v in self.x.T])
-        eq = np.einsum("tk,tkp->tp", x, ways(h) if way is None else way)
-        return eq[:, :-1], eq[:, -1]
+    def there(self, h: np.ndarray) -> np.ndarray:
+        """(T, POINTS + 1) dB for frames at heights h."""
+        x = np.interp(h, self.at, np.arange(len(self.at)))
+        i = np.minimum(x.astype(int), len(self.at) - 2)
+        up = (x - i)[:, None]
+        return self.y[i] * (1 - up) + self.y[i + 1] * up
 
 
-def found(what: Wish, m: np.ndarray, f: tint.Frames, voices: Iterable[str] = (), seed: int = 0) -> Dials | None:
-    """How the dials have to stand so that the picture m has the tone. None if hardly anything is sung in it."""
+def _over(y: np.ndarray, f0: np.ndarray) -> np.ndarray:
+    """The same dB over the bands of a picture."""
+    return np.clip(y[:, :-1] @ spread() + y[:, -1:] * np.clip(2 - BANDS / f0[:, None], 0, 1), -tint.MOST, tint.MOST)
+
+
+def found(what: Wish, m: np.ndarray, f: tint.Frames, voices: Iterable[str] = (), seed: int = 0) -> Curves | None:
+    """What has to be laid over the picture m so that it has the tone. None if hardly anything is sung in it."""
     q = timbre.held(f, min(len(m), len(f["ph"])))
     if q.sum() < 2 * FEW:
         return None
-    at, goal = asked(what, voices, float(np.median(height(np.maximum(f["f0"][:len(q)][q], 20)))), seed)
+    who, at, goal = asked(what, voices, float(np.median(height(np.maximum(f["f0"][:len(q)][q], 20)))), seed)
+    if not who:
+        return _to_numbers(at, goal, m, f)
+    y = _to_singers(who, m, f)
+    return Curves(HEIGHTS, y + np.einsum("k,hkp->hp", goal[0], ways(HEIGHTS)))  # each of a choir a little beside them
+
+
+def _to_singers(who: General, m: np.ndarray, f: tint.Frames) -> np.ndarray:
+    """(HEIGHTS, POINTS + 1) dB, by which the voice has at every height what these singers have with the same vowels, as
+    high and as loud. What sets one vowel apart from another it keeps, and so its words, of which a card, that goes
+    vowel by vowel, costs more (COLOUR.md)."""
+    q = np.flatnonzero(timbre.held(f, min(len(m), len(f["ph"]))))
+    strong = timbre.louder(height(f["f0"][q]), f["loud"][q])
+    q = q[strong] if strong.sum() >= FEW else q  # a slide of a second stays nowhere long enough for a louder half
+    m, f = m[q], {k: np.asarray(v)[q] for k, v in f.items() if np.shape(v)[:1] == np.shape(f["ph"])[:1]}
+    f0 = np.maximum(f["f0"], 20).astype(float)
+    h, y = np.clip(height(f0), HEIGHTS[0], HEIGHTS[-1]), np.zeros((len(HEIGHTS), len(AT) + 1))
+    low = POINTS < 2 * f0[:, None]  # what is heard under the second overtone is the first, which has its own number
+    # Points that are nearer to each other than two overtones cannot be told apart. They go together, or high notes
+    # would draw them ever further from each other for nothing
+    one = np.maximum(0, 1 - np.abs(POINTS[:, None] - POINTS) / (440 * 2 ** (HEIGHTS[:, None, None] - 0.75)))
+    one /= one.sum(2, keepdims=True)
+    for done in range(ROUNDS + 1):
+        x = who.against(timbre.seen(m + _over(Curves(HEIGHTS, y).there(h), f0) / 8.686, f))
+        off = _by_height(h, np.column_stack([np.where(low, np.nan, x.d), x.first]))
+        if done == ROUNDS:
+            break
+        off[:, :-1] -= off[:, :-1].mean(1, keepdims=True)  # a frame stays as loud as it is: no curve changes that
+        off[:, :-1] = np.einsum("hpq,hq->hp", one, off[:, :-1])
+        off[:, -1] = beyond(off, HEIGHTS)
+        y = y - off
+        y[:, :-1] = np.clip(y[:, :-1], -MOST, MOST)
+    sung = np.abs(HEIGHTS[:, None] - h).min(1) < 1 / 8
+    k = np.where(sung, np.abs(off[:, -1]), 0).argmax()
+    if abs(far := off[k, -1]) > 3:
+        print(f"the tone does not come off at {_note(HEIGHTS[k])}: the first overtone is {far:+.0f} dB beside it")
+    return y
+
+
+def _by_height(h: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """(HEIGHTS, n): the mean of y, (T, n), of frames at heights h, around every height; a frame between two of them
+    counts for both, the nearer the more, as Curves gives it from both. A point that is hardly heard there (nan) gets
+    what the next above it has. And every height counts as if FEW frames more said there what is sung within half an
+    octave of it: where nobody sings it goes on as beside it, and in a line of a few seconds no note goes by a handful
+    of frames, nor all of them by the one that is sung longest."""
+    near, on = np.maximum(0, 1 - np.abs(HEIGHTS[:, None] - h) / (HEIGHTS[1] - HEIGHTS[0])), np.isfinite(y)
+    much = near @ on
+    mean = near @ np.where(on, y, 0) / np.maximum(much, 1e-9)
+    for j in reversed(range(y.shape[1] - 1)):
+        mean[:, j] = np.where(much[:, j] < 0.5 * much[:, -1], mean[:, j + 1], mean[:, j])
+    many = much[:, -1:]
+    by = np.exp(-0.5 * ((HEIGHTS[:, None] - HEIGHTS) / 0.5) ** 2) * many.T
+    beside = by @ mean / by.sum(1, keepdims=True)
+    return (many * mean + FEW * beside) / (many + FEW)
+
+
+def _to_numbers(at: np.ndarray, goal: np.ndarray, m: np.ndarray, f: tint.Frames) -> Curves | None:
+    """So that at these heights the voice has these numbers, in the way in which singers have them."""
     s = Sung.of(m, f, at)
     free = tuple(np.argwhere(np.isfinite(goal) & s.heard()[:, None]).T)  # a dial for every number that is asked for
     if not len(free[0]):
         return None
     near = np.abs(at[:, None] - np.where(s.heard(), at, np.inf)).argmin(1)  # what is hardly sung goes with a neighbour
-    first, way = np.clip(2 - BANDS[None] / s.f0[:, None], 0, 1), ways(s.h)
+    way = ways(STAIR)
 
-    def dials(v: np.ndarray) -> Dials:
+    def turned(v: np.ndarray) -> Curves:
         x = np.zeros(goal.shape)
         x[free] = v * MOST
-        return Dials(at, x[near])
+        x = np.column_stack([np.interp(STAIR, at, c) for c in x[near].T])
+        return Curves(STAIR, np.einsum("nk,nkp->np", x, way))
 
     def off(v: np.ndarray) -> np.ndarray:
-        eq, one = dials(v).curves(s.h, way)
-        there = s.numbers(np.clip(eq @ spread() + one[:, None] * first, -tint.MOST, tint.MOST))[free]
+        there = s.numbers(_over(turned(v).there(s.h), s.f0))[free]
         return np.r_[(there - goal[free]) * COUNT[free[1]], 0.3 * v]  # nothing is turned far for nothing
 
     best = least_squares(off, np.zeros(len(free[0])), bounds=(-1, 1), diff_step=0.05, xtol=1e-3, ftol=1e-3)
@@ -331,19 +414,17 @@ def found(what: Wish, m: np.ndarray, f: tint.Frames, voices: Iterable[str] = (),
         if abs(d) > 3:
             print(f"the tone does not come off at {_note(at[k])}: {NAMES[i]} {goal[k, i] + d:+.0f} dB, asked for were "
                   f"{goal[k, i]:+.0f}. A colour nearer to it would help")
-    return dials(best.x)
+    return turned(best.x)
 
 
-def laid(d: Dials | None, m: np.ndarray, f: tint.Frames) -> np.ndarray:
+def laid(d: Curves | None, m: np.ndarray, f: tint.Frames) -> np.ndarray:
     """(T, 128) dB over the picture m, which stays as loud as it was."""
     n = len(m)
     ph, f0 = f["ph"][:n].astype(int), np.maximum(f["f0"][:n], 20)
     if d is None:
         return np.zeros(m.shape)
-    h = tint._blur(height(f0)[:, None], 17)[:, 0]  # a vibrato is not to be heard in the timbre
-    sung = tint.VOICED[ph] | VOWEL[ph]
-    eq, first = (np.where(sung, v.T, 0).T for v in d.curves(h))
-    return tint.kept(tint.drawn(eq, first, f0), m, f0, VOWEL[ph])
+    y = np.where((tint.VOICED[ph] | VOWEL[ph])[:, None], d.there(tint.steady(f0)), 0)
+    return tint.kept(tint.drawn(y[:, :-1], y[:, -1], f0), m, f0, ph)
 
 
 def read(m: np.ndarray, f: tint.Frames, step: int = 6) -> dict[str, dict[str, float]]:
@@ -368,12 +449,12 @@ def main() -> None:
     if o.device != "cpu":
         from . import polite
         polite.claim()
-    if o.what in styles():
-        raise ValueError(f"{o.what} is not the same for women and men; there are: "
+    if o.what in SCHOOLS:
+        raise ValueError(f"{o.what} is not the same for women, tenors and basses; there are: "
                          f"{', '.join(f'{o.what} {k}' for k in KINDS)}")
     if Path(o.what).suffix.lower() in ("", ".json"):
         got = said(o.what)
-        got = written(*asked(got)) if isinstance(got, str) else got
+        got = trained()[KINDS[got.partition(" ")[2]]]["numbers"] if isinstance(got, str) else got
     else:
         e = colour.listened(Path(o.what), o.lang, o.device)
         got = read(*colour.frames_of(e))

@@ -109,7 +109,7 @@ Teaching a voice to go by cards showed that:
 
 `perf2` knows singers by their names. A performer made with today's code is told how somebody sings, in fourteen numbers
 ([vox/traits.py](vox/traits.py)), and in half of its lessons nobody says who it is. The first one, `perf3`, is not
-published, and nobody has listened to it yet. This makes one like it:
+published. This makes one like it:
 
 ```sh
 python -m vox.perform perf3 --sets $S m4 --steps 48000         # 1 hour 40 minutes
@@ -150,10 +150,14 @@ that learns from them learns that a [k] may be anything. `vox.ear` listens again
 - What the recording does not confirm is left out with its surroundings, but not what the ear merely took for a
   neighbour: both French singers here sing *un* close to an open *a*, and that is how it should be learnt.
 - Singing that the labels do not mention, and vowels that singers add, such as the last one of *belle*, are found.
-- **Look for the opposite.** Held vowels of some high or bright voices are called silence, for two singers of M4Singer
-  in more than half of all their frames ([AGENTS.md](AGENTS.md#known-faults), number 8). After `ear write`, count singer
-  by singer the frames that are labelled as a rest, voiced, and less than 12 dB softer than the loud ones of their clip.
-  They are singing, and should not be learnt from as silence.
+- **Singing is not a rest.** The published models learnt from labels that call held vowels of some high or bright voices
+  silence, for two singers of M4Singer in more than half of all their frames ([AGENTS.md](AGENTS.md#known-faults),
+  number 8). Now `ear lay` takes hardly anything for a rest where there is a voice less than 12 dB softer than the loud
+  parts of its clip. Up to sixty clips each, laid by the published `ear` without this rule and with it: of all frames 62
+  and 2 % were sung and called a rest with `M4-Soprano-3`, 49 and 5 % with `KO-Soprano-1`, 15 and 2 % with `JA-Tenor-1`,
+  11 and 1 % with `RU-Alto-1`. Where there had been little of it, next to nothing changed: 16 of 186,341 frames of
+  `IT-Soprano-1`, `IT-Bass-1` and `EN-Alto-1`, 245 of 53,746 of `DE-Tenor-1`. After `ear write`, count singer by singer
+  what is left. It is singing, and should not be learnt from as silence.
 
 ### From nothing, and larger
 

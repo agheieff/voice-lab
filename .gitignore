@@ -28,7 +28,7 @@
 !/vox/habits.json
 !/vox/colour.json
 !/vox/cards.npz
-!/vox/tones.json
+!/vox/trained.json
 !/vox/inventory.json
 !/vox/like_room.npz
 !/vox/like_medium.npz

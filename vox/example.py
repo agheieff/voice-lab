@@ -12,7 +12,7 @@ out anything, as on a worn disc, a word may say when its vowels begin, to a tent
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -46,6 +46,10 @@ class Example:
     def n(self) -> int:
         return len(self.f0)
 
+    @property
+    def seconds(self) -> float:
+        return round(self.n / FPS, 1)
+
     def frames(self, a: int = 0, b: int | None = None, device: str = "cpu") -> dict[str, torch.Tensor]:
         """Frames a to b for the voice and the performer."""
         lab = label_frames(self.clip, self.n)
@@ -63,6 +67,13 @@ class Example:
                                                                        one * len(LANGS)),
             bel=t(2 * one), know_tech=off, n_loud=t(0 * one, np.float32), n_vib=t(-one, np.float32), know_level=off,
             know_vib=off)
+
+    def quiet(self) -> Example:
+        """The same, its noise without that which never stops: this is the recording's and not the singer's breath. Read
+        with it, the colours of four singers were 5 dB too breathy in a room and 14 off a disc; without, 2 and 6, and 2
+        and 5 with the limit of colour.believed."""
+        power, always = (10 ** (np.asarray(x, float) / 10) for x in (self.noise, np.percentile(self.noise, 3)))
+        return replace(self, noise=(10 * np.log10(np.maximum(power - always, power / 20))).astype(np.float32))
 
     def swing(self) -> float | None:
         """How wide the vibrato is, in semitones either side; None if there is no longer note."""
@@ -204,12 +215,13 @@ def hints(text: str) -> tuple[str, list[list[float]], list[float | None]]:
 
 
 def spell(text: str, lang: str) -> list[list[str]]:
-    """Words to sounds. What stands in square brackets is sounds already: [k o r]."""
+    """Words to sounds. What stands in square brackets is sounds already: [k o r]. The silence of a stop, b|, comes by
+    itself, so that it may be left out or not."""
     import re
     out, before = [], ""
     for w in re.findall(r"\[[^\]]*\]|[^\s\[\]]+", text):
         if w[0] == "[":
-            out.append(phones.split(w[1:-1]))
+            out.append(phones.spoken(phones.split(w[1:-1])))
         elif words._clean(w):
             out.append([*(words.link(before, w, lang) if before else []), *words.transcribe(w, lang)])
         before = "" if w[0] == "[" or w[-1] in ",.;:!?" else w

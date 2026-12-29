@@ -10,7 +10,7 @@ import pytest
 import soundfile as sf
 import torch
 
-from vox import audio, ear, example, mend, sing, voice
+from vox import audio, ear, example, mend, phones, sing, tint, voice
 from vox.audio import FPS, HOP, SR
 
 
@@ -81,6 +81,46 @@ def test_only_what_is_new_is_turned_down() -> None:
     y = filled(e, 1.0, 2.0, singer(amp=0.9))
     assert 0.9 < np.abs(y[SR:2 * SR]).max() <= 0.99
     assert y[3 * SR] == 1 and np.array_equal(y[int(2.1 * SR):], (e.x / e.gain)[int(2.1 * SR):])
+
+
+def test_a_hole_gets_the_colour_and_the_recording_around_it_does_not(monkeypatch: pytest.MonkeyPatch) -> None:
+    given = {}
+    monkeypatch.setattr(tint, "sifted", lambda y, more: given.update(more=more) or y)
+    e = recording(4)
+    mend.into(e, e.clip, 1, 2, singer(), sing.Style(tune=0.4, colour=dict(ring=6)))
+    more, a, b = np.abs(given["more"]).max(1), int(1 * FPS) - mend.EDGE, int(np.ceil(2 * FPS)) + mend.EDGE
+    assert more[a:b].max() > 3 and not more[:a].any() and not more[b:].any()
+
+
+def test_a_breath_is_as_loud_as_it_is_asked_for_with_a_colour_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    e = recording(4)
+    a, b = int(1.4 * FPS), int(1.7 * FPS)
+    performed = mend.performed
+
+    def breathing(*how) -> tuple:
+        f, here, f0, curves, more = performed(*how)
+        f["ph"][0, a:b] = phones.ID[phones.BREATH]
+        ask = np.full(len(here), np.nan, np.float32)
+        ask[a:b] = -25
+        return f, here, f0, curves, more | dict(breath=ask)
+
+    monkeypatch.setattr(mend, "performed", breathing)
+    for colour in (None, dict(ring=1)):
+        y = mend.into(e, e.clip, 1, 2, singer(0.001), sing.Style(tune=0.4, colour=colour), clean=True)
+        loud = audio.loudness(torch.from_numpy(y.astype(np.float32))[None])[0].numpy()
+        assert loud[a + 5:b - 5].mean() == pytest.approx(-25, abs=3)
+
+
+def test_a_recording_that_is_sung_anew_gets_the_colour() -> None:
+    def heard(colour: dict | None) -> np.ndarray:
+        who = singer()
+        who.voice.shape, who.over = SimpleNamespace(holes=False), sing.Singer.over
+        return np.abs(np.fft.rfft(mend.anew(recording(4), who, sing.Style(colour=colour))))
+
+    plain, ringing = heard(None), heard(dict(ring=6))
+    hz = np.linspace(0, SR / 2, len(plain))
+    up = {k: 20 * np.log10(ringing[abs(hz - k) < 200].mean() / plain[abs(hz - k) < 200].mean()) for k in (800, 3000)}
+    assert up[3000] - up[800] == pytest.approx(6, abs=1)
 
 
 def test_the_command_leaves_the_rest_as_it_is(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
